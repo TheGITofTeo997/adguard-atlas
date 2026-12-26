@@ -1,3 +1,5 @@
+import { isPublicAddress } from './ip-address.js';
+
 class GeoService {
   constructor(sourceLat, sourceLng, options = {}) {
     this.source = {
@@ -11,6 +13,11 @@ class GeoService {
       throw new Error('Invalid source coordinates');
     }
 
+    this.provider = options.provider || null;
+    this.remoteEnabled = options.remoteEnabled === true;
+    this.debugDns = options.debugDns === true;
+    this.cacheTtl = this.validatePositiveInteger(options.cacheTtl, 86400000);
+    this.negativeCacheTtl = this.validatePositiveInteger(options.negativeCacheTtl, 30000);
     this.cache = new Map();
     this.pendingRequests = new Map();
     this.maxCacheSize = this.validatePositiveInteger(options.maxCacheSize, 10000);
@@ -37,6 +44,7 @@ class GeoService {
     };
 
     this.stats = {
+      lookupFailures: 0,
       totalLookups: 0,
       apiCalls: 0,
       cacheHits: 0,
@@ -59,39 +67,36 @@ class GeoService {
       return null;
     }
 
-    if (this.cache.has(sanitizedIp)) {
+    const cached = this.cache.get(sanitizedIp);
+    if (cached && cached.expires > Date.now()) {
       this.stats.cacheHits++;
-      const value = this.cache.get(sanitizedIp);
-
       this.cache.delete(sanitizedIp);
-      this.cache.set(sanitizedIp, value);
-
-      console.log(`💾 Cache HIT for ${sanitizedIp} (${this.stats.cacheHits} hits, ${this.stats.cacheMisses} misses)`);
-
-      return value;
+      this.cache.set(sanitizedIp, cached);
+      return cached.value;
     }
+    this.cache.delete(sanitizedIp);
 
     this.stats.cacheMisses++;
 
     if (this.pendingRequests.has(sanitizedIp)) {
-      console.log(`⏳ Joining existing pending request for ${sanitizedIp}`);
+      this.debug(`⏳ Joining existing pending request for ${sanitizedIp}`);
       return this.pendingRequests.get(sanitizedIp);
     }
 
-    console.log(`🔍 Cache MISS for ${sanitizedIp} - will call API (${this.stats.cacheHits} hits, ${this.stats.cacheMisses} misses)`);
+    this.debug(`🔍 Cache MISS for ${sanitizedIp} - will call API (${this.stats.cacheHits} hits, ${this.stats.cacheMisses} misses)`);
 
     if (this.isPrivateIP(sanitizedIp)) {
-      console.log(`🏠 Private IP detected: ${sanitizedIp} - skipping API call`);
+      this.debug(`🏠 Private IP detected: ${sanitizedIp} - skipping API call`);
       return null;
     }
 
-    if (this.circuitBreaker.state === 'OPEN') {
+    if (this.remoteEnabled && this.circuitBreaker.state === 'OPEN') {
       const now = Date.now();
       if (now - this.circuitBreaker.lastFailureTime > this.circuitBreaker.resetTimeout) {
-        console.log('🔄 Circuit breaker: Transitioning to HALF_OPEN');
+        this.debug('🔄 Circuit breaker: Transitioning to HALF_OPEN');
         this.circuitBreaker.state = 'HALF_OPEN';
       } else {
-        console.warn(`⚠️  Circuit breaker OPEN, skipping API call for ${sanitizedIp}`);
+        this.debug('GeoIP circuit breaker open');
         this.addToCache(sanitizedIp, null);
         return null;
       }
@@ -99,12 +104,14 @@ class GeoService {
 
     const lookupPromise = (async () => {
       try {
-        const result = await this.apiLookupWithRetry(sanitizedIp);
+        const result = this.provider
+          ? await this.provider.lookup(sanitizedIp)
+          : (this.remoteEnabled ? await this.apiLookupWithRetry(sanitizedIp) : null);
 
         if (result) {
           this.circuitBreaker.failures = 0;
           if (this.circuitBreaker.state === 'HALF_OPEN') {
-            console.log('✅ Circuit breaker: Transitioning to CLOSED');
+            this.debug('✅ Circuit breaker: Transitioning to CLOSED');
             this.circuitBreaker.state = 'CLOSED';
           }
         }
@@ -113,9 +120,9 @@ class GeoService {
         return result;
 
       } catch (error) {
-        console.error(`❌ GeoIP lookup failed for ${sanitizedIp}:`, error.message);
-
-        this.handleApiFailure(error);
+        this.stats.lookupFailures++;
+        if (this.remoteEnabled) this.handleApiFailure(error);
+        console.warn('GeoIP lookup unavailable');
 
         this.addToCache(sanitizedIp, null);
         return null;
@@ -139,7 +146,7 @@ class GeoService {
 
       if (attempt < this.maxRetries) {
         const delay = this.retryDelay * Math.pow(2, attempt - 1); // Exponential backoff
-        console.log(`🔄 Retrying API call for ${ip} (attempt ${attempt + 1}/${this.maxRetries}) in ${delay}ms`);
+        this.debug(`🔄 Retrying API call for ${ip} (attempt ${attempt + 1}/${this.maxRetries}) in ${delay}ms`);
 
         await this.sleep(delay);
         return await this.apiLookupWithRetry(ip, attempt + 1);
@@ -150,6 +157,7 @@ class GeoService {
   }
 
   async apiLookup(ip) {
+    if (!this.remoteEnabled || !isPublicAddress(ip)) throw new Error('Remote GeoIP lookup is disabled for this address');
     await this.checkRateLimit();
 
     this.stats.apiCalls++;
@@ -170,21 +178,20 @@ class GeoService {
         }
       });
 
-      clearTimeout(timeoutId);
-
       if (!response.ok) {
         throw new Error(`API returned HTTP ${response.status}`);
       }
 
       const data = await response.json();
+      clearTimeout(timeoutId);
 
       if (data.status === 'fail') {
-        console.warn(`⚠️  GeoIP API failed for ${ip}: ${data.message}`);
+        console.warn('GeoIP provider returned no location');
         return null;
       }
 
       if (!this.isValidCoordinate(data.lat, data.lon)) {
-        console.warn(`⚠️  Invalid coordinates from API for ${ip}`);
+        console.warn('GeoIP provider returned invalid coordinates');
         return null;
       }
 
@@ -192,10 +199,11 @@ class GeoService {
         lat: parseFloat(data.lat),
         lng: parseFloat(data.lon),
         city: this.sanitizeString(data.city) || 'Unknown',
-        country: this.sanitizeString(data.country) || 'Unknown'
+        country: this.sanitizeString(data.country) || 'Unknown',
+        geoSource: 'remote', geoVersion: null
       };
 
-      console.log(`✅ GeoIP API success for ${ip}: ${result.city}, ${result.country} (${result.lat}, ${result.lng})`);
+      this.debug(`✅ GeoIP API success for ${ip}: ${result.city}, ${result.country} (${result.lat}, ${result.lng})`);
 
       return result;
 
@@ -219,7 +227,7 @@ class GeoService {
       if (waitTime > 2000) {
         throw new Error('Rate limit: minimum delay exceeded');
       }
-      console.log(`⏸️  Enforcing minimum ${this.minRequestDelay}ms delay, waiting ${waitTime}ms`);
+      this.debug(`⏸️  Enforcing minimum ${this.minRequestDelay}ms delay, waiting ${waitTime}ms`);
       await this.sleep(waitTime);
     }
 
@@ -286,7 +294,7 @@ class GeoService {
     }
 
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      console.warn(`GeoService: invalid GEOIP_API_URL "${url}", falling back to default`);
+      console.warn('GeoService: invalid GEOIP_API_URL, falling back to default');
       return 'http://ip-api.com/json';
     }
 
@@ -312,55 +320,7 @@ class GeoService {
   }
 
   isPrivateIP(ip) {
-    if (!ip || typeof ip !== 'string') return true;
-
-    if (ip.includes('.')) {
-      const parts = ip.split('.');
-
-      if (parts.length !== 4) return true;
-
-      const octets = parts.map(p => parseInt(p, 10));
-
-      if (octets.some(o => isNaN(o) || o < 0 || o > 255)) return true;
-
-      const [first, second, third] = octets;
-
-      return (
-        first === 10 ||
-        first === 127 ||
-        (first === 172 && second >= 16 && second <= 31) ||
-        (first === 192 && second === 168) ||
-        first === 0 ||
-        (first === 169 && second === 254) ||
-        first === 255 ||
-        (first === 100 && second >= 64 && second <= 127) ||
-        (first === 192 && second === 0 && (third === 0 || third === 2)) ||
-        (first === 198 && second === 18) ||
-        (first === 198 && second === 51 && third === 100) ||
-        (first === 203 && second === 0 && third === 113) ||
-        first >= 224
-      );
-    }
-
-    if (ip.includes(':')) {
-      const lower = ip.toLowerCase();
-
-      return (
-        lower.startsWith('fe80:') ||
-        lower.startsWith('fe80::') ||
-        lower.startsWith('fec0:') ||
-        lower.startsWith('fc00:') ||
-        lower.startsWith('fd00:') ||
-        lower === '::1' ||
-        lower === '::' ||
-        lower.startsWith('ff00:') ||
-        lower.startsWith('2001:db8:') ||
-        lower.startsWith('2001:10:') ||
-        lower.startsWith('2002:')
-      );
-    }
-
-    return true;
+    return !isPublicAddress(ip);
   }
 
   addToCache(ip, data) {
@@ -369,7 +329,7 @@ class GeoService {
       this.cache.delete(firstKey);
     }
 
-    this.cache.set(ip, data);
+    this.cache.set(ip, { value: data, expires: Date.now() + (data ? this.cacheTtl : this.negativeCacheTtl) });
   }
 
   getSource() {
@@ -390,6 +350,7 @@ class GeoService {
 
     return {
       ...this.stats,
+      provider: this.provider?.status() || { mode: this.remoteEnabled ? 'remote' : 'disabled' },
       cacheSize: this.cache.size,
       maxCacheSize: this.maxCacheSize,
       cacheHitRate: `${cacheHitRate}%`,
@@ -404,7 +365,11 @@ class GeoService {
     this.circuitBreaker.failures = 0;
     this.circuitBreaker.state = 'CLOSED';
     this.circuitBreaker.lastFailureTime = null;
-    console.log('🔄 Circuit breaker manually reset');
+    this.debug('🔄 Circuit breaker manually reset');
+  }
+
+  debug(...args) {
+    if (this.debugDns) console.log(...args);
   }
 
   sleep(ms) {

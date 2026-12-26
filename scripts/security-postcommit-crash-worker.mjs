@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
+import {AnalyticsStore} from '../server/analytics-store.js';import {SecurityCapture} from '../server/security-core-capture.js';
+const [file,phase]=process.argv.slice(2),START=Date.UTC(2026,11,18,10),at=START+1000;
+assert(['admit','record'].includes(phase));assert.equal(path.basename(file),'analytics.sqlite');
+const store=new AnalyticsStore(file),capture=new SecurityCapture({file:path.join(path.dirname(file),'security-core.sqlite'),instance:'fixture',enabled:true,mode:'continuous',available:()=>true,now:()=>at});
+store.securityCore=capture;const project=store.projectSecurity.bind(store);
+store.projectSecurity=(method,batch)=>{if(method===phase){assert.equal(store.db.isTransaction,false);fs.writeSync(1,'READY '+phase+'\n');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,60000);throw Error('Fixture was not terminated');}return project(method,batch);};
+const entry={timestamp:new Date(at),timestampRaw:new Date(at).toISOString(),client:'192.0.2.1',domain:'crash.fixture.example',type:'A',status:'NOERROR',filteringKnown:true,filtered:false,answer:['1.1.1.1']};
+store.commitPage('fixture',[entry],{newScan:true,scan:null,coverageWindow:{mode:'live'}});
+assert.equal(phase,'record');store.completeBatch([{id:store.pending()[0].id,lookups:[]}]);throw Error('Fixture did not enter selected hook');

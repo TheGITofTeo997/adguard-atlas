@@ -22,13 +22,13 @@ export const DEFAULTS = {
   preset: 'midnight', accent: null, panelOpacity: 0.82, blur: 14, sidebar: 'left', sidebarHidden: false,
   basemap: 'auto', globe: false, hideLocal: true, srcLat: '', srcLng: '',
   colorMode: 'type', anim: 'comet', arcWidth: 2, glow: 4, lifetime: 5, curve: 0.25, maxArcs: 100,
-  labels: true, pulse: true
+  labels: true, pulse: true, volumeArcs: false, adaptiveArcs: false
 };
 
 const KEY = 'atlas.settings.v1';
 
 export function loadSettings() {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
+  try { const saved=JSON.parse(localStorage.getItem(KEY)||'{}');return {...DEFAULTS,...saved,volumeArcs:saved.volumeArcs===true,adaptiveArcs:saved.adaptiveArcs===true}; }
   catch { return { ...DEFAULTS }; }
 }
 

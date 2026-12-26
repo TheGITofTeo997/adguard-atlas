@@ -18,3 +18,7 @@ curl -fsS -H "X-Atlas-Token: $ATLAS_TOKEN" http://127.0.0.1:8080/api/homepage
 
 Imposta `ATLAS_TOKEN` nella shell con lo stesso valore del token configurato e adatta host e porta al tuo deploy.
 
+
+Homepage counts geolocated observed answers. Optional inferred answers used by the live map are excluded. The existing YAML mappings and response keys remain valid.
+
+With continuous collection enabled, raw DNS events, pagination cursors and Homepage country rollups persist in SQLite. Country updates and enrichment completion share one transaction. Repeated processing does not recount a completed event. The four legacy response keys retain their types. Schema-v1 events completed before this upgrade have no retained GeoIP result and do not contribute reconstructed country hits.

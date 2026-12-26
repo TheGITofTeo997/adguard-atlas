@@ -5,4 +5,27 @@ node_modules/
 npm-debug.log*
 .claude/
 *-workspace
-docs/
+
+
+# Local verification output
+work-*/
+
+
+# Local-only files and generated verification artifacts
+.env.*
+!.env.example
+AGENTS.md
+docs/CODEX-HANDOFF.md
+docs/benchmark-results/
+benchmark-results/
+outputs/
+data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.pem
+*.key
+*.zip

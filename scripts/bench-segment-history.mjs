@@ -1,0 +1,15 @@
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import {performance} from 'node:perf_hooks';
+import {SegmentHistoryStore} from '../server/segment-history-store.js';import {canonicalNetworkQuery} from '../server/network-history-data.js';
+const now=Date.UTC(2026,11,14,12),hour=now/3600000,dir=fs.mkdtempSync(path.join(os.tmpdir(),'atlas-segment-history-bench-')),file=path.join(dir,'segment-history.sqlite'),start=performance.now(),cpuStart=process.cpuUsage();let store,report;
+try{
+ store=new SegmentHistoryStore(file,'fixture',{now:()=>now});
+ const network=canonicalNetworkQuery({instance:'fixture',client:'192.0.2.1',domain:'fixture.example',recordType:'A',status:'NOERROR',filtered:false,destinations:['FR','JP'].map((countryCode,i)=>({ip:['1.1.1.1','8.8.8.8'][i],provenance:'observed',countryCode,geoSource:'Fixture',asnSource:'Fixture-ASN',asn:64500+i,organization:'Fixture Org'}))});
+ const rows=Array.from({length:8},(_,i)=>({pattern:{assignment:{version:1,revision:1,scope:'prepared-observed-source',segmentId:'s'+(i%4),status:'assigned',reason:'configured-cidr',name:'Segment '+(i%4),color:'#64748b'},domain:'domain'+i+'.example',filteringKnown:true,acquisitionMode:'live',network},count:225000}));
+ const writes=performance.now();for(let i=168;i>0;i--){store.beginHour(hour-i,1);store.writeHour(hour-i,1,rows);}const writeMs=performance.now()-writes;
+ const reads=[];let peakRss=process.memoryUsage().rss;
+ for(const hours of [24,168]){const at=performance.now(),result=store.readHours(hour-hours,hour);peakRss=Math.max(peakRss,process.memoryUsage().rss);const queries=result.hours.reduce((n,h)=>n+h.rows.reduce((sum,r)=>sum+r.count,0),0);if(queries!==hours*1800000)throw Error('Weighted query invariant');reads.push({hours,readMs:performance.now()-at,bytes:Buffer.byteLength(JSON.stringify(result)),queries,hourRows:result.hours.length,patterns:result.hours.reduce((n,h)=>n+h.rows.length,0)});}
+ const sqlPlan=store.db.prepare('EXPLAIN QUERY PLAN SELECT * FROM hours WHERE hour>=? AND hour<? ORDER BY hour').all(hour-168,hour).map(r=>r.detail),databaseBytes=fs.statSync(file).size;store.close();store=null;
+ const inputs=Object.fromEntries(['server/segment-history-data.js','server/segment-history-store.js','scripts/bench-segment-history.mjs'].map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')])),cpu=process.cpuUsage(cpuStart);
+ report={createdAt:new Date().toISOString(),scope:'Single local synthetic SQLite run: 168 virtual hourly snapshots x8 weighted patterns. Counts are virtual, not actual query ingestion/QPS. No worker/collector/DNS/HTTP/ARM or end-to-end budget evidence',runtime:process.version,platform:process.platform,arch:process.arch,inputs,writeMs,reads,sqlPlan,databaseBytes,peakSampledProcessRss:peakRss,cpuMs:(cpu.user+cpu.system)/1000,totalMs:performance.now()-start};
+}finally{store?.close({clean:false});fs.rmSync(dir,{recursive:true});}
+fs.writeFileSync('docs/benchmark-results/segment-history.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));

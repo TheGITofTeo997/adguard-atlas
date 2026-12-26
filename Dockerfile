@@ -4,7 +4,7 @@
 FROM node:24-alpine AS dependencies
 WORKDIR /app
 COPY package*.json ./
-RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund \
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force
 # Fail the build loudly (instead of shipping a blank map) if the MapLibre dist layout changes
 RUN test -f node_modules/maplibre-gl/dist/maplibre-gl.mjs && test -f node_modules/maplibre-gl/dist/maplibre-gl.css \
@@ -28,8 +28,10 @@ COPY --chown=node:node server ./server
 COPY --chown=node:node public ./public
 COPY --chown=node:node login ./login
 COPY --chown=node:node package.json ./
+COPY --chown=node:node docker ./docker
 
 USER node
+RUN node docker/check-runtime.mjs
 VOLUME /data
 EXPOSE 8080
 

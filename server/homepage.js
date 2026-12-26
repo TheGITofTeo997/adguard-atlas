@@ -4,6 +4,22 @@ const MINUTE_MS = 60_000;
 const WINDOW_MINUTES = 15;
 const digest = value => createHash('sha256').update(value).digest();
 
+export function countryNames(lookups) {
+  const countries = new Set(lookups.map(({ destination }) => destination?.country?.trim()));
+  countries.delete(undefined);
+  countries.delete('');
+  countries.delete('Unknown');
+  return countries;
+}
+
+export function homepageSummary(rows) {
+  const [top] = rows.sort((a, b) => b.hits - a.hits || a.country.localeCompare(b.country, 'en'));
+  return {
+    topCountry: top?.country ?? '—', topCountryHits: top?.hits ?? 0,
+    countriesReached: rows.length, windowMinutes: WINDOW_MINUTES
+  };
+}
+
 export class HomepageMetrics {
   #buckets = new Map();
 
@@ -20,10 +36,7 @@ export class HomepageMetrics {
     const queryMinute = Math.min(Math.floor(Number(timestamp) / MINUTE_MS), minute);
     if (!Number.isFinite(queryMinute) || queryMinute <= minute - WINDOW_MINUTES) return;
 
-    const countries = new Set(lookups.map(({ destination }) => destination?.country?.trim()));
-    countries.delete(undefined);
-    countries.delete('');
-    countries.delete('Unknown');
+    const countries = countryNames(lookups);
     if (!countries.size) return;
 
     const counts = this.#buckets.get(queryMinute) ?? new Map();
@@ -37,10 +50,7 @@ export class HomepageMetrics {
     for (const counts of this.#buckets.values()) {
       for (const [country, hits] of counts) totals.set(country, (totals.get(country) ?? 0) + hits);
     }
-    const [topCountry, topCountryHits] = [...totals].sort(
-      ([countryA, hitsA], [countryB, hitsB]) => hitsB - hitsA || countryA.localeCompare(countryB, 'en')
-    )[0] ?? ['—', 0];
-    return { topCountry, topCountryHits, countriesReached: totals.size, windowMinutes: WINDOW_MINUTES };
+    return homepageSummary([...totals].map(([country, hits]) => ({ country, hits })));
   }
 }
 

@@ -1,3 +1,6 @@
+import { NetworkSegmentSettings } from './network-segment-settings.js';
+import { registerNetworkSegmentRoutes } from './network-segment-routes.js';
+import { DNSPoller } from './dns-poller.js';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import http from 'http';
@@ -12,6 +15,28 @@ import { createAuth } from './auth.js';
 import { createStore } from './store.js';
 import { createSecurityRoutes } from './security.js';
 import { HomepageMetrics, createHomepageHandler } from './homepage.js';
+import { Collector } from './collector.js';
+import { ResourceSettings, resourceSelection, resourceValues } from './resource-settings.js';
+import { registerResourceRoutes } from './resource-routes.js';
+import { registerNetworkHistoryRoutes } from './network-history-routes.js';
+import { registerSegmentHistoryRoutes,segmentHistoryReadAllowed } from './segment-history-routes.js';
+import { registerClientHistoryRoutes } from './client-history-routes.js';
+import { registerSecurityAlertRoutes } from './security-alert-routes.js';
+import {createSecurityRuntime} from './security-core-runtime.js';
+import {createSecurityFirstSeenRuntime,firstSeenEnvironment} from './security-first-seen-runtime.js';
+import {registerBehaviorRoutes} from './security-behavior-routes.js';
+import {registerSecurityFirstSeenRoutes} from './security-first-seen-routes.js';
+import { ClientMetadata } from './client-metadata.js';
+import {ClientSourceAwareness} from './client-source-awareness.js';
+import {registerClientSourceRoutes} from './client-source-routes.js';
+import { registerClientMetadataRoutes } from './client-metadata-routes.js';
+import { createClientNamesCapture } from './client-names-capture.js';
+import { registerGeographicHistoryRoutes } from './geography-history.js';
+import { registerGeographyRoutes, registerContinentRoutes, registerCountryFirstSeenRoutes } from './geography-routes.js';
+import { createGeographyDetail } from './geography-detail.js';
+import { registerGeographyDetailRoutes } from './geography-detail-routes.js';
+import { StorageHealth } from './storage-health.js';
+import { createLocalGeoProvider } from './local-geo-provider.js';
 
 try { process.loadEnvFile(); } catch { /* no .env file: rely on real environment */ }
 
@@ -26,12 +51,32 @@ const sourceLng = Number.parseFloat(process.env.SOURCE_LNG);
 const hasSourceCoordinates = Math.abs(sourceLat) <= 90 && Math.abs(sourceLng) <= 180;
 const source = hasSourceCoordinates ? { lat: sourceLat, lng: sourceLng } : MILAN;
 
+const store = createStore(process.env.NODE_ENV === 'test' ? null : (process.env.DATA_DIR || path.join(__dirname, '../data')));
+const segmentsEnabled = process.env.ATLAS_SEGMENTS_ENABLED === 'true';
+let segmentSettings = null;
+if (segmentsEnabled) {
+  try { segmentSettings = new NetworkSegmentSettings(store); }
+  catch { console.warn('Segment configuration unavailable; check saved settings. Existing state was preserved.'); }
+}
+const resourceInitial = resourceSelection({
+  profile: process.env.ATLAS_RESOURCE_PROFILE || 'balanced',
+  mode: process.env.ATLAS_COLLECTION_MODE || 'live-only',
+  overrides: Object.fromEntries([
+    ['pollMs', process.env.POLL_INTERVAL_MS], ['cacheEntries', process.env.GEOIP_MAX_CACHE_SIZE],
+    ['maxArcs', process.env.MAX_CONCURRENT_ARCS]
+  ].filter(([, value]) => value !== undefined).map(([key, value]) => [key, Number(value)]))
+});
+const runningSelection = resourceSelection(store.data.resources?.selection ?? resourceInitial);
+const runtimeResources = resourceValues(runningSelection);
 const config = {
+  inferDnsAnswers: process.env.ATLAS_INFER_DNS_ANSWERS === 'true',
+  debugDns: process.env.ATLAS_DEBUG_DNS === 'true',
   port: parseEnvInt(process.env.PORT) || 8080,
-  pollInterval: parseEnvInt(process.env.POLL_INTERVAL_MS) || 2000,
+  pollInterval: runtimeResources.pollMs,
   statsInterval: parseEnvInt(process.env.STATS_INTERVAL_MS) || 5000,
   maxProcessedIds: parseEnvInt(process.env.MAX_PROCESSED_IDS) || 1000,
-  maxConcurrentArcs: parseEnvInt(process.env.MAX_CONCURRENT_ARCS) || 50,
+  maxConcurrentArcs: runtimeResources.maxArcs,
+  geoConcurrency: runtimeResources.geoConcurrency,
   maxConnections: parseEnvInt(process.env.MAX_WS_CONNECTIONS) || 50,
   nodeEnv: process.env.NODE_ENV || 'development'
 };
@@ -52,15 +97,24 @@ if (missingEnvVars.length > 0) {
 const adguardClient = new AdGuardClient(
   process.env.ADGUARD_URL,
   process.env.ADGUARD_USERNAME,
-  process.env.ADGUARD_PASSWORD
+  process.env.ADGUARD_PASSWORD,
+  { maxResponseBytes: parseEnvInt(process.env.ADGUARD_MAX_RESPONSE_BYTES) }
 );
 
+const geoMode = process.env.ATLAS_GEOIP_MODE || 'local';
+if (!['local', 'remote', 'disabled'].includes(geoMode)) throw new Error('Invalid ATLAS_GEOIP_MODE');
+const localProvider = geoMode === 'local' ? await createLocalGeoProvider({
+  geographyFile: process.env.GEOIP_CITY_DB || process.env.GEOIP_COUNTRY_DB,
+  asnFile: process.env.GEOIP_ASN_DB, cacheEntries: runtimeResources.cacheEntries
+}) : null;
 const geoService = new GeoService(source.lat, source.lng, {
+  provider: localProvider, remoteEnabled: geoMode === 'remote',
+  debugDns: process.env.ATLAS_DEBUG_DNS === 'true',
   apiUrl: process.env.GEOIP_API_URL,
   apiTimeout: parseEnvInt(process.env.GEOIP_API_TIMEOUT),
   maxRetries: parseEnvInt(process.env.GEOIP_MAX_RETRIES),
   retryDelay: parseEnvInt(process.env.GEOIP_RETRY_DELAY),
-  maxCacheSize: parseEnvInt(process.env.GEOIP_MAX_CACHE_SIZE),
+  maxCacheSize: runtimeResources.cacheEntries,
   maxRequestsPerMinute: parseEnvInt(process.env.GEOIP_MAX_REQUESTS_PER_MINUTE),
   minRequestDelay: parseEnvInt(process.env.GEOIP_MIN_REQUEST_DELAY),
   sourceCity: process.env.SOURCE_CITY || source.city,
@@ -74,7 +128,6 @@ if (!dashboardPassword) {
 }
 const dashboardUser = process.env.DASHBOARD_USER || 'admin';
 const secureCookie = process.env.COOKIE_SECURE === 'true';
-const store = createStore(process.env.NODE_ENV === 'test' ? null : (process.env.DATA_DIR || path.join(__dirname, '../data')));
 const auth = createAuth({
   user: dashboardUser,
   password: dashboardPassword,
@@ -82,272 +135,108 @@ const auth = createAuth({
   secure: secureCookie
 });
 const security = createSecurityRoutes({ auth, store, user: dashboardUser });
+const resourceSettings = new ResourceSettings(store, auth, resourceInitial);
 
 const homepageToken = process.env.HOMEPAGE_API_TOKEN?.trim();
 const homepageMetrics = homepageToken ? new HomepageMetrics() : null;
-
-class DNSPoller {
-  constructor(adguardClient, geoService, config, homepage = null) {
-    this.adguardClient = adguardClient;
-    this.geoService = geoService;
-    this.config = config;
-    this.homepage = homepage;
-    this.streamStartedAt = null;
-
-    this.activeConnections = new Map();
-    this.dnsPollInFlight = false;
-    this.processedIds = new Set();
-    this.lastPollTime = Date.now();
-    this.dnsPollingInterval = null;
-    this.statsPollingInterval = null;
-  }
-
-  addConnection(ws) {
-    this.activeConnections.set(ws, Date.now());
-  }
-
-  removeConnection(ws) {
-    this.activeConnections.delete(ws);
-  }
-
-  startPolling() {
-    if (this.activeConnections.size && !this.statsPollingInterval) {
-      this.statsPollingInterval = setInterval(() => {
-        this.pollStats().catch(err => console.error('Error in stats polling:', err.message));
-      }, this.config.statsInterval);
-      this.pollStats().catch(err => console.error('Initial stats poll failed:', err.message));
+const collectionMode = runningSelection.mode;
+if (!['live-only', 'continuous'].includes(collectionMode)) throw new Error('Invalid ATLAS_COLLECTION_MODE');
+let analyticsStore = null;
+let collector = null;
+let storageHealth = null;
+let maintenanceTimer = null;
+let flushTimer = null;
+if (collectionMode === 'continuous') {
+  const { AnalyticsStore } = await import('./analytics-store.js');
+  const analyticsFile = path.join(process.env.DATA_DIR || path.join(__dirname, '../data'), 'analytics.sqlite');
+  storageHealth = new StorageHealth(analyticsFile, runtimeResources.databaseBytes, runtimeResources.minFreeBytes);
+  analyticsStore = new AnalyticsStore(analyticsFile, {
+    maxEvents: Number.MAX_SAFE_INTEGER, maxPending: runtimeResources.maxPending, storageHealth
+  });
+  collector = new Collector(adguardClient, analyticsStore, {
+    pageSize: Math.min(500, runtimeResources.maxPending),
+    liveWindowMs: Math.max(15_000, runtimeResources.pollMs * 3),
+    flushMs: runtimeResources.flushMs, maxBufferedEvents: runtimeResources.maxPending,
+    maxBufferedBytes: Math.min(64 * 1024 ** 2, Math.max(1024 ** 2, runtimeResources.maxPending * 1024)),
+    onFlush: error => {
+      if (error) console.error('Collector deadline flush failed:', error.message);
+      poller.startEnrichment();
     }
-    if (this.dnsPollingInterval || (!this.homepage && !this.activeConnections.size)) return;
+  });
+}
 
-    this.streamStartedAt = this.lastPollTime = Date.now();
-    console.log('▶️  Starting DNS polling...');
 
-    this.dnsPollingInterval = setInterval(async () => {
-      try {
-        await this.pollDNSLogs();
-      } catch (error) {
-        console.error('Error in DNS polling:', error.message);
-        this.broadcast({ type: 'error', message: 'Failed to fetch DNS logs' });
-      }
-    }, this.config.pollInterval);
-
-    this.pollDNSLogs().catch(err => console.error('Initial DNS poll failed:', err.message));
-  }
-
-  stopPolling() {
-    if (this.activeConnections.size) return;
-    clearInterval(this.statsPollingInterval);
-    this.statsPollingInterval = null;
-    if (!this.homepage) this.stopDNSPolling();
-  }
-
-  stopDNSPolling() {
-    clearInterval(this.dnsPollingInterval);
-    this.dnsPollingInterval = null;
-  }
-
-  async pollDNSLogs() {
-    if (this.dnsPollInFlight) return;
-    this.dnsPollInFlight = true;
-    const currentPollTime = Date.now();
-    const cutoffTime = this.lastPollTime - 2000;
-    try {
-      await this.processQueryLog(currentPollTime, cutoffTime);
-    } finally {
-      this.dnsPollInFlight = false;
-    }
-  }
-
-  async processQueryLog(currentPollTime, cutoffTime) {
-    const logs = await this.adguardClient.getQueryLog();
-    if (!this.homepage && !this.activeConnections.size) return;
-    const timeSinceLastPoll = currentPollTime - this.lastPollTime;
-
-    const blockedCount = logs.filter(entry => entry.filtered).length;
-    const totalCount = logs.length;
-
-    const streamStart = this.homepage
-      ? this.streamStartedAt ?? this.lastPollTime
-      : Math.min(...this.activeConnections.values());
-    const newEntries = logs
-      .filter(entry => entry.timestamp > cutoffTime && entry.timestamp >= streamStart)
-      .sort((a, b) => a.timestamp - b.timestamp);
-
-    if (totalCount > 0) {
-      console.log(`📊 Fetched ${totalCount} DNS entries (${blockedCount} blocked) - ${newEntries.length} new entries since last poll (${(timeSinceLastPoll / 1000).toFixed(1)}s ago)`);
-    }
-
-    this.lastPollTime = Math.max(this.lastPollTime, currentPollTime);
-    let processedCount = 0;
-    let skippedDuplicates = 0;
-
-    for (const entry of newEntries) {
-      const entryId = `${entry.timestamp.getTime()}-${entry.domain}-${entry.client}-${entry.type}`;
-
-      if (this.processedIds.has(entryId)) {
-        skippedDuplicates++;
-        continue;
-      }
-
-      this.processedIds.add(entryId);
-      if (this.processedIds.size > this.config.maxProcessedIds) {
-        const firstId = this.processedIds.values().next().value;
-        this.processedIds.delete(firstId);
-      }
-
-      await this.processDNSEntry(entry);
-      processedCount++;
-    }
-
-    if (processedCount > 0 || skippedDuplicates > 0) {
-      console.log(`✅ Processed ${processedCount} new queries (skipped ${skippedDuplicates} duplicates)`);
-    }
-  }
-
-  async pollStats() {
-    const stats = await this.adguardClient.getStats();
-    this.broadcast({
-      type: 'stats',
-      data: stats
+if (collector && process.env.ATLAS_GEOGRAPHY_ENABLED === 'true' && process.env.ATLAS_CONTINENTS_ENABLED === 'true') {
+  try {
+    const { ContinentRollups } = await import('./continent-rollups.js');
+    const file = path.join(process.env.DATA_DIR || path.join(__dirname, '../data'), 'continents.sqlite');
+    analyticsStore.continents = new ContinentRollups(file, {
+      instance: collector.instance, maxPending: runtimeResources.maxPending, storageHealth
     });
-  }
-
-  async _resolveToIPs(target, label) {
-    try {
-      const ips = await this.adguardClient.resolveCNAME(target);
-      if (ips && ips.length > 0) {
-        console.log(`✅ ${label} resolved to ${ips.join(', ')}`);
-        return ips;
-      }
-      console.log(`⚠️  ${label} resolution failed`);
-    } catch (error) {
-      console.error(`❌ ${label} resolution error:`, error.message);
-    }
-    return null;
-  }
-
-  async processDNSEntry(rawEntry) {
-    const entry = { ...rawEntry };
-    const source = this.geoService.getSource();
-
-    console.log(`\n🔍 Processing DNS Entry: ${entry.domain} (${entry.type}) - IP: ${entry.answer?.join(', ') || 'none'}`);
-
-    if (!entry.answer || entry.answer.length === 0) {
-      if (entry.cname && !entry.filtered) {
-        const ips = await this._resolveToIPs(entry.cname, `CNAME ${entry.cname}`);
-        if (ips) { entry.answer = ips; entry.resolvedFromCname = true; }
-      }
-
-      if (!entry.answer || entry.answer.length === 0) {
-        const nonIpRecordTypes = ['HTTPS', 'SRV', 'MX', 'TXT', 'NS', 'SOA', 'CAA', 'DNSKEY', 'DS'];
-        if (nonIpRecordTypes.includes(entry.type) && !entry.filtered) {
-          const ips = await this._resolveToIPs(entry.domain, `${entry.type}→A/AAAA ${entry.domain}`);
-          if (ips) { entry.answer = ips; entry.resolvedFromNonIpRecord = true; }
-        }
-      }
-
-      if (!entry.answer || entry.answer.length === 0) {
-        if (Math.random() < (entry.filtered ? 0.1 : 0.05)) {
-          const statusMsg = entry.filtered
-            ? `blocked (reason: ${entry.reason})`
-            : (entry.status === 'NXDOMAIN' ? 'domain not found' : 'no IP addresses');
-          console.log(`${entry.filtered ? '🚫' : 'ℹ️ '} ${entry.domain}: ${statusMsg}`);
-        }
-        this.broadcast({
-          type: 'dns_query',
-          timestamp: entry.timestamp.toISOString(),
-          source,
-          destination: null,
-          data: {
-            domain: entry.domain,
-            ip: entry.filtered ? 'Blocked' : 'No Answer',
-            queryType: entry.type,
-            elapsed: entry.elapsed,
-            upstream: entry.upstreamElapsed,
-            cached: entry.cached,
-            filtered: entry.filtered,
-            clientIp: entry.client,
-            status: entry.status
-          }
-        });
-        return;
-      }
-    }
-
-    const lookups = await Promise.all(
-      entry.answer.map(ip => this.geoService.lookup(ip).then(destination => ({ ip, destination })))
-    );
-
-    if (!entry.filtered) this.homepage?.record(entry.timestamp, lookups);
-
-    for (const { ip, destination } of lookups) {
-      console.log(`  🌍 Looking up GeoIP for: ${ip}`);
-
-      if (destination) {
-        console.log(`  ✅ GeoIP found: ${destination.city}, ${destination.country} (${destination.lat}, ${destination.lng})`);
-      } else {
-        console.log(`  ❌ GeoIP lookup failed for: ${ip} (private IP or API failure)`);
-      }
-
-      let queryTypeLabel = entry.type;
-      if (entry.resolvedFromCname && entry.cname) {
-        queryTypeLabel = `CNAME→A/AAAA`;
-      } else if (entry.resolvedFromNonIpRecord) {
-        queryTypeLabel = `${entry.type}→A/AAAA`;
-      }
-
-      const message = {
-        type: 'dns_query',
-        timestamp: entry.timestamp.toISOString(),
-        source,
-        destination,
-        data: {
-          domain: entry.domain,
-          ip,
-          queryType: queryTypeLabel,
-          cname: entry.resolvedFromCname ? entry.cname : undefined,
-          elapsed: entry.elapsed,
-          upstream: entry.upstreamElapsed,
-          cached: entry.cached,
-          filtered: entry.filtered,
-          clientIp: entry.client,
-          status: entry.status
-        }
-      };
-
-      console.log(`  📤 Broadcasting: destination=${destination ? 'YES' : 'NO'}`);
-      this.broadcast(message);
-    }
-  }
-
-  broadcast(message) {
-    const data = JSON.stringify(message);
-
-    const queryTime = message.type === 'dns_query' ? Date.parse(message.timestamp) : Infinity;
-    for (const [ws, connectedAt] of this.activeConnections) {
-      if (ws.readyState === 1 && queryTime >= connectedAt) {
-        try {
-          ws.send(data);
-        } catch (error) {
-          console.error('Error broadcasting to client:', error.message);
-        }
-      }
-    }
-  }
-
-  shutdown() {
-    for (const ws of this.activeConnections.keys()) {
-      ws.close(1000, 'Server shutting down');
-    }
-    this.activeConnections.clear();
-    this.stopPolling();
-    this.stopDNSPolling();
+  } catch {
+    console.error('Continent projection unavailable at startup');
   }
 }
 
+if(collector&&process.env.ATLAS_GEOGRAPHY_ENABLED==='true'&&process.env.ATLAS_FIRST_SEEN_ENABLED==='true'){
+  try{
+    const {CountryFirstSeen}=await import('./country-first-seen.js');
+    analyticsStore.firstSeen=new CountryFirstSeen(path.join(process.env.DATA_DIR||path.join(__dirname,'../data'),'country-first-seen.sqlite'),{
+      instance:collector.instance,maxPending:runtimeResources.maxPending,storageHealth
+    });
+  }catch{console.error('First-seen projection unavailable at startup');}
+}
+
+if(collector&&process.env.ATLAS_GEOGRAPHY_ENABLED==='true'&&process.env.ATLAS_NETWORK_HISTORY_ENABLED==='true'){
+ const {createNetworkCapture}=await import('./network-history-capture.js');
+ analyticsStore.networkHistory=createNetworkCapture({file:path.join(process.env.DATA_DIR||path.join(__dirname,'../data'),'network-history.sqlite'),
+  instance:collector.instance,mode:collectionMode,enabled:true,geographyEnabled:true,maxPending:runtimeResources.maxPending,
+  available:()=>storageHealth.sample().state==='healthy',
+  storage:{analyticsFile:storageHealth.file,quotaBytes:storageHealth.quotaBytes,minFreeBytes:storageHealth.minFreeBytes}});
+}
+
+if(collector&&segmentSettings&&process.env.ATLAS_GEOGRAPHY_ENABLED==='true'&&process.env.ATLAS_SEGMENT_HISTORY_ENABLED==='true'){
+ const {createSegmentCapture}=await import('./segment-history-capture.js');
+ analyticsStore.segmentHistory=createSegmentCapture({file:path.join(process.env.DATA_DIR||path.join(__dirname,'../data'),'segment-history.sqlite'),
+  instance:collector.instance,mode:collectionMode,enabled:true,segmentsEnabled:true,geographyEnabled:true,maxPending:runtimeResources.maxPending,
+  available:()=>storageHealth.sample().state==='healthy',
+  storage:{analyticsFile:storageHealth.file,quotaBytes:storageHealth.quotaBytes,minFreeBytes:storageHealth.minFreeBytes}});
+}
+// Explicit opt-in stores source IP and DNS questions; independent of geography/segment previews.
+if(collector&&process.env.ATLAS_CLIENT_HISTORY_ENABLED==='true'){
+ const {createClientCapture}=await import('./client-history-capture.js');
+ analyticsStore.clientHistory=createClientCapture({file:path.join(process.env.DATA_DIR||path.join(__dirname,'../data'),'client-history.sqlite'),
+  instance:collector.instance,mode:collectionMode,enabled:true,maxPending:runtimeResources.maxPending,
+  available:()=>storageHealth.sample().state==='healthy',
+  storage:{analyticsFile:storageHealth.file,quotaBytes:storageHealth.quotaBytes,minFreeBytes:storageHealth.minFreeBytes}});
+}
+let clientMetadata=null;
+let clientSources=null;
+if(analyticsStore?.clientHistory){try{clientSources=new ClientSourceAwareness(store,collector.instance,{canWrite:()=>storageHealth.sample().state==='healthy'});}catch{console.error('Client source declarations unavailable');}}
+if(analyticsStore?.clientHistory){try{clientMetadata=new ClientMetadata(store,collector.instance,{namesEnabled:process.env.ATLAS_CLIENT_NAMES_ENABLED==='true'});}catch{console.error('Client metadata unavailable');}}
+const clientNames=createClientNamesCapture({enabled:process.env.ATLAS_CLIENT_NAMES_ENABLED==='true',mode:collectionMode,metadata:clientMetadata,
+ settingsFile:path.join(process.env.DATA_DIR||path.join(__dirname,'../data'),'atlas.json'),
+ available:({final=false}={})=>storageHealth?.sample().state==='healthy'&&(final||!collector.stopping&&!analyticsStore.pendingEvents&&!poller.enrichmentInFlight)});
+if(clientNames)adguardClient.queryLogObserver=rows=>clientNames.observePage(rows);
+config.liveFiltersEnabled = Boolean(collector && process.env.ATLAS_GEOGRAPHY_ENABLED === 'true' && process.env.ATLAS_LIVE_FILTERS_ENABLED === 'true');
+if(analyticsStore)analyticsStore.trackAcquisitionModes=config.liveFiltersEnabled;
+const inspectorEnabled = Boolean(collector && process.env.ATLAS_GEOGRAPHY_ENABLED === 'true' && process.env.ATLAS_INSPECTOR_ENABLED === 'true');
+const geographyDetail = inspectorEnabled ? createGeographyDetail({
+  file: path.join(process.env.DATA_DIR || path.join(__dirname, '../data'), 'analytics.sqlite'),
+  enabled: true, mode: collectionMode,
+  available: () => storageHealth.sample().state === 'healthy' && !analyticsStore.pendingEvents && !collector.bufferedEvents
+}) : null;
+if (analyticsStore) { analyticsStore.inspectorEnabled = inspectorEnabled; analyticsStore.liveFiltersEnabled = config.liveFiltersEnabled; }
+
 const app = express();
 const server = http.createServer(app);
-const poller = new DNSPoller(adguardClient, geoService, config, homepageMetrics);
+config.segmentSettings = segmentSettings;
+const poller = new DNSPoller(adguardClient, geoService, config, homepageMetrics, collector, analyticsStore);
+const securityRuntime=createSecurityRuntime({enabled:process.env.ATLAS_SECURITY_CORE_ENABLED==='true',behavior:process.env.ATLAS_SECURITY_BEHAVIOR_ENABLED==='true',mode:collectionMode,store:analyticsStore,collector,
+ file:path.join(process.env.DATA_DIR||path.join(__dirname,'../data'),'security-core.sqlite'),storageHealth,resources:runtimeResources,getEnrichment:()=>poller.enrichmentInFlight});
+const firstSeenRuntime=createSecurityFirstSeenRuntime({...firstSeenEnvironment(process.env),mode:collectionMode,store:analyticsStore,collector,core:securityRuntime,
+ file:path.join(process.env.DATA_DIR||path.join(__dirname,'../data'),'security-first-seen.sqlite'),storageHealth,resources:runtimeResources,getEnrichment:()=>poller.enrichmentInFlight});
+if(firstSeenRuntime&&securityRuntime)securityRuntime.controller.onSettled=()=>firstSeenRuntime.requestTick();
 
 if (process.env.TRUST_PROXY) {
   const tp = process.env.TRUST_PROXY;
@@ -389,7 +278,7 @@ app.use(limiter);
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 security.publicRoutes(app);
-app.get('/api/homepage', createHomepageHandler(homepageToken, homepageMetrics));
+app.get('/api/homepage', createHomepageHandler(homepageToken, analyticsStore || homepageMetrics));
 
 app.get('/atlas-mark.svg', (req, res) => res.sendFile(path.join(__dirname, '../public/atlas-mark.svg')));
 
@@ -397,8 +286,70 @@ app.get('/atlas-mark.svg', (req, res) => res.sendFile(path.join(__dirname, '../p
 app.use('/login', express.static(path.join(__dirname, '../login')));
 app.use(auth.require);
 security.protectedRoutes(app);
+const storageSnapshot = () => storageHealth ? { ...storageHealth.sample(),
+  layout: analyticsStore.maintenance.layout, maintenance: analyticsStore.maintenance.last,
+  lastPrune: analyticsStore.lastPrune ?? null, normalization: analyticsStore.normalization } : null;
+registerNetworkSegmentRoutes(app, { enabled: segmentsEnabled, settings: segmentSettings, json: express.json({ limit: '36kb', inflate: false }) });
+registerResourceRoutes(app, resourceSettings, storageSnapshot, () => geoService.getStats());
+registerGeographyRoutes(app, {
+  enabled: process.env.ATLAS_GEOGRAPHY_ENABLED === 'true',
+  analyticsStore,
+  instance: collector?.instance
+});
+
+registerGeographicHistoryRoutes(app,{enabled:process.env.ATLAS_GEOGRAPHY_ENABLED === 'true',analyticsStore,instance:collector?.instance,
+  canRead:()=>storageHealth.sample().state === 'healthy' && !analyticsStore.pendingEvents && !collector.bufferedEvents});
+registerNetworkHistoryRoutes(app,{capture:analyticsStore?.networkHistory,instance:collector?.instance,json:express.json({limit:'24kb'}),
+ canRead:()=>storageHealth.sample().state==='healthy'&&!analyticsStore.pendingEvents&&!collector.bufferedEvents});
+registerSegmentHistoryRoutes(app,{capture:analyticsStore?.segmentHistory,json:express.json({limit:'24kb',inflate:false}),
+ canRead:()=>segmentHistoryReadAllowed({healthy:storageHealth.sample().state==='healthy',pendingEvents:analyticsStore.pendingEvents,enrichmentInFlight:poller.enrichmentInFlight,
+  bufferedEvents:collector.bufferedEvents,bufferedBytes:collector.bufferedBytes,maxBufferedEvents:collector.maxBufferedEvents,maxBufferedBytes:collector.maxBufferedBytes,flushError:collector.lastFlushError,stopping:collector.stopping})});
+registerClientMetadataRoutes(app,{enabled:Boolean(analyticsStore?.clientHistory),metadata:clientMetadata,json:express.json({limit:'2kb',inflate:false})});
+registerSecurityAlertRoutes(app,{enabled:Boolean(securityRuntime),service:securityRuntime?.capture.service,recovery:securityRuntime,instance:collector?.instance,
+ canRead:()=>securityRuntime?.canRead()===true,canWrite:()=>securityRuntime?.canRead()===true,status:options=>securityRuntime?.status(options),json:express.json({limit:'8kb',inflate:false})});
+registerBehaviorRoutes(app,{runtime:securityRuntime,instance:collector?.instance,json:express.json({limit:'2kb',inflate:false})});
+registerSecurityFirstSeenRoutes(app,{runtime:firstSeenRuntime,json:express.json({limit:'2kb',inflate:false})});
+registerClientSourceRoutes(app,{enabled:Boolean(analyticsStore?.clientHistory),sources:clientSources,json:express.json({limit:'2kb',inflate:false})});
+registerClientHistoryRoutes(app,{capture:analyticsStore?.clientHistory,metadata:clientMetadata,sources:clientSources,json:express.json({limit:'24kb',inflate:false}),
+ canRead:()=>segmentHistoryReadAllowed({healthy:storageHealth.sample().state==='healthy',pendingEvents:analyticsStore.pendingEvents,enrichmentInFlight:poller.enrichmentInFlight,
+  bufferedEvents:collector.bufferedEvents,bufferedBytes:collector.bufferedBytes,maxBufferedEvents:collector.maxBufferedEvents,maxBufferedBytes:collector.maxBufferedBytes,flushError:collector.lastFlushError,stopping:collector.stopping})});
+registerContinentRoutes(app, analyticsStore?.continents);
+registerCountryFirstSeenRoutes(app,analyticsStore?.firstSeen);
+registerGeographyDetailRoutes(app, { service: geographyDetail, instance: collector?.instance });
 
 app.get('/api/me', (req, res) => res.status(204).end());
+app.get('/api/v1/system', (req, res) => {
+  res.json({
+    process: { uptimeSeconds: process.uptime(), rssBytes: process.memoryUsage.rss(), cpuMicros: process.cpuUsage() },
+    enrichment: geoService.getStats(),
+    storage: storageSnapshot(),
+    networkHistory: analyticsStore?.networkHistory?.stats() ?? null,
+    segmentHistory: analyticsStore?.segmentHistory?.stats() ?? null,
+    clientHistory: analyticsStore?.clientHistory?.stats() ?? null,
+    clientNames: clientNames?{...clientNames.stats(),observerErrors:adguardClient.queryLogObserverErrors}:null,
+    upstream: poller.upstreamSnapshot(),
+    collector: {
+      mode: collectionMode,
+      checkpoint: collector ? analyticsStore.state(collector.instance) : null,
+      enrichmentInFlight: poller.enrichmentInFlight,
+      lastEnrichmentSuccess: poller.lastEnrichmentSuccess ?? null,
+      lastEnrichmentFailure: poller.lastEnrichmentFailure ?? null,
+      bufferedEvents: collector?.bufferedEvents ?? 0,
+      persistedEvents: analyticsStore?.eventCount ?? null,
+      pendingEvents: analyticsStore?.pendingEvents ?? null,
+      bufferedBytes: collector?.bufferedBytes ?? 0,
+      lastFlushAt: collector?.lastFlushAt ?? null,
+      flushError: collector?.lastFlushError ?? null,
+      storagePause: collector?.storagePause ?? null,
+      lastStorageRecovery: collector?.lastStorageRecovery ?? null,
+      active: poller.dnsPollingInterval !== null,
+      inFlight: poller.dnsPollInFlight,
+      lastPollSuccess: poller.lastPollSuccess,
+      lastPollFailure: poller.lastPollFailure
+    },
+    live: { clients: poller.activeConnections.size, skippedMessages: poller.skippedLiveMessages }
+  });
+});
 app.use('/vendor/maplibre-gl', express.static(path.join(__dirname, '../node_modules/maplibre-gl/dist'), {
   setHeaders: (res, file) => { if (file.endsWith('.mjs')) res.type('text/javascript'); }
 }));
@@ -456,29 +407,53 @@ wss.on('connection', (ws, req) => {
     config: {
       pollInterval: config.pollInterval,
       maxConcurrentArcs: config.maxConcurrentArcs,
+      segmentsEnabled: Boolean(segmentSettings),
+      segmentHistoryEnabled: Boolean(analyticsStore?.segmentHistory),
+      clientHistoryEnabled: Boolean(analyticsStore?.clientHistory),
+      ...(securityRuntime?.behaviorEnabled?{behaviorEnabled:true,behaviorInstance:collector.instance}:{}),
+      targetFps: runningSelection.profile === 'eco' ? 30 : 60,
       source: geoService.getSource()
     }
   }));
 });
 
-function gracefulShutdown(signal) {
-  console.log(`\n${signal} received. Closing gracefully...`);
-
+let shuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(signal + ' received. Closing gracefully...');
   poller.shutdown();
-
-  wss.close(() => {
-    console.log('WebSocket server closed');
-  });
-
-  server.close(() => {
-    console.log('HTTP server closed');
-    process.exit(0);
-  });
-
-  setTimeout(() => {
-    console.error('Forced shutdown after timeout');
+  clearInterval(maintenanceTimer);
+  clearInterval(flushTimer);
+  const forced = setTimeout(() => {
+    console.error('Forced shutdown; uncommitted collection will resume from the saved checkpoint');
     process.exit(1);
   }, 10000);
+  wss.close();
+  const httpClosed = new Promise(resolve => server.close(resolve));
+  const results = await Promise.allSettled([collector?.close(), poller.enrichmentTask, geographyDetail?.close(), httpClosed]);
+  let exitCode = 0;
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      console.error('Shutdown flush failed:', result.reason?.message || 'unknown error');
+      exitCode = 1;
+    }
+  }
+  try { clientNames?.close(); }catch{console.error('Client names final flush failed');exitCode=1;}
+  try { await analyticsStore?.networkHistory?.close(); }
+  catch(error){console.error('Network capture close failed:',error.message);exitCode=1;}
+  try { const result=await analyticsStore?.segmentHistory?.close();if(result?.error)exitCode=1; }
+  catch{console.error('Segment history close failed');exitCode=1;}
+  try { const result=await analyticsStore?.clientHistory?.close();if(result?.error)exitCode=1; }
+  catch{console.error('Client history close failed');exitCode=1;}
+  try { const result=await securityRuntime?.close();if(result?.error||result?.captureIncomplete)exitCode=1; }
+  catch{console.error('Security capture close failed');exitCode=1;}
+  try { const result=await firstSeenRuntime?.close();if(result?.error||result?.captureIncomplete)exitCode=1; }
+  catch{console.error('First Seen capture close failed');exitCode=1;}
+  try { analyticsStore?.close(); }
+  catch (error) { console.error('Analytics close failed:', error.message); exitCode = 1; }
+  clearTimeout(forced);
+  process.exit(exitCode);
 }
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
@@ -489,6 +464,31 @@ export { DNSPoller };
 if (process.env.NODE_ENV !== 'test') {
   server.listen(config.port, () => {
     poller.startPolling();
+    if (collector) flushTimer = setInterval(() => {
+      try {
+        collector.flush(Date.now(), false);
+        if (analyticsStore.continents) analyticsStore.projectContinents('flushClosed');
+        if(analyticsStore.firstSeen)analyticsStore.projectFirstSeen('flushClosed');
+        if(analyticsStore.networkHistory)analyticsStore.projectNetwork('flushClosed');
+        if(analyticsStore.segmentHistory)analyticsStore.projectSegments('flushClosed');
+        if(analyticsStore.clientHistory)analyticsStore.projectClients('flushClosed');
+        if(analyticsStore.securityCore?.controller)analyticsStore.securityCore.controller.requestTick();
+        else if(analyticsStore.securityCore)analyticsStore.projectSecurity('flushClosed');
+        if(!securityRuntime)firstSeenRuntime?.requestTick();
+        clientNames?.tick();
+      } catch (error) {
+        console.error('Collector flush failed:', error.message);
+      } finally {
+        poller.startEnrichment();
+      }
+    }, Math.min(runtimeResources.flushMs, 1000));
+    if (analyticsStore) maintenanceTimer = setInterval(() => {
+      try {
+        analyticsStore.maintenance.run({ ...runtimeResources, pruningEnabled: runningSelection.pruningEnabled });
+      } catch (error) {
+        console.error('Analytics maintenance failed:', error.message);
+      }
+    }, 15000);
     const { city: sourceCity, lat, lng } = geoService.getSource();
     console.log(`\n🚀 AdGuard Atlas`);
     console.log(`📡 Server running on http://localhost:${config.port}`);

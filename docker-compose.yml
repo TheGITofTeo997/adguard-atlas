@@ -1,14 +1,21 @@
 services:
   adguard-atlas:
     build: .
+    image: adguard-atlas:local
     container_name: adguard-atlas
-    restart: unless-stopped
     env_file: .env
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach AdGuard Home running on the Docker host
     volumes:
       - atlas-data:/data                       # persists 2FA configuration
-    networks:                                  # this my reverse proxy network, you can expose port instead of this
-      proxy-network:
-        ipv4_address: 172.30.0.115
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
     read_only: true
     tmpfs:
       - /tmp
@@ -16,11 +23,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    image: theaccountofteo997/adguard-atlas:latest
 
 volumes:
   atlas-data:
-
-networks:
-  proxy-network:
-    external: true

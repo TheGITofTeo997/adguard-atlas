@@ -1,0 +1,34 @@
+export const CLIENT_ICON_LABELS=Object.freeze({computer:'Computer',phone:'Phone',tablet:'Tablet',console:'Console',iot:'IoT',server:'Server',router:'Router',other:'Other'});
+const glyphs={computer:'▣',phone:'▯',tablet:'▭',console:'✚',iot:'◈',server:'▤',router:'↔',other:'○'},text=s=>typeof s==='string'&&s.length>0&&s.length<=64&&!/[\p{Cc}\p{Cf}]/u.test(s),count=n=>Number.isSafeInteger(n)&&n>=0;
+export function validateClientDisplayMetadata(value,client,instance){
+ if(value?.state!=='ready'||value.client!==client||typeof value.instance!=='string'||value.instance.length>128||instance!==undefined&&value.instance!==instance||!count(value.revision)||!text(value.displayName)||value.alias!==null&&!text(value.alias)||value.icon!==null&&!Object.hasOwn(CLIENT_ICON_LABELS,value.icon)||!['manual-override','adguard-querylog','observed-address'].includes(value.nameSource)||value.identityScope!=='observed-address-per-instance'||value.deviceIdentityKnown!==false||typeof value.passiveNamesEnabled!=='boolean')throw TypeError('Invalid client display metadata');
+ if(value.nameSource==='manual-override'?value.alias!==value.displayName:value.alias!==null)throw TypeError();
+ if(value.nameSource==='observed-address'&&value.displayName!==client||value.iconSource!==(value.icon?'manual-override':null))throw TypeError();
+ const observed=value.observedName;if(observed!==null&&(!value.passiveNamesEnabled||observed?.source!=='adguard-querylog'||!text(observed.name)||!count(observed.observedAt)||observed.observedAt>8.64e15))throw TypeError();
+ if(value.nameSource==='adguard-querylog'&&(!observed||observed.name!==value.displayName))throw TypeError();
+ if(value.nameObservationState!==undefined&&!['disabled','pending-removal','pending-update','recorded','unavailable'].includes(value.nameObservationState))throw TypeError();return value;
+}
+export function clientDisplayLabel(client,value,instance){try{const m=validateClientDisplayMetadata(value,client,instance);return (m.icon?glyphs[m.icon]+' ':'')+m.displayName+(m.displayName===client?'':' · '+client);}catch{return client;}}
+export function initClientMetadataEditor(){
+ const panel=document.getElementById('client-metadata-editor'),form=document.getElementById('client-metadata-form'),status=document.getElementById('client-metadata-status'),reload=document.getElementById('client-metadata-reload'),clear=document.getElementById('client-metadata-clear');if(!panel||!form||!status||!reload||!clear)return ()=>{};
+ let enabled=false,selection=null,revision=null,controller=null,serial=0,pending=false;
+ const cancel=()=>{serial++;controller?.abort();controller=null;pending=false;};
+ const controls=()=>{form.querySelector('button').disabled=pending||revision===null||!selection;clear.disabled=pending||revision===null||!selection;reload.disabled=pending||!selection;};
+ function fill(m){revision=m.revision;form.elements.alias.value=m.alias??'';form.elements.icon.value=m.icon??'';status.textContent='Name source: '+m.nameSource+'. '+(m.passiveNamesEnabled?'Passive names are enabled.':'Passive name import is disabled.');if(m.observedName)status.textContent+=' Last AdGuard name observation: '+new Date(m.observedName.observedAt).toISOString()+'.';if(m.nameObservationState==='pending-removal')status.textContent+=' Imported-name removal is waiting to be saved.';if(m.nameObservationState==='pending-update')status.textContent+=' A newer reported name is waiting to be saved.';controls();}
+ document.addEventListener('atlas-client-selected',e=>{if(!enabled)return;cancel();selection={client:e.detail.client,instance:e.detail.instance};revision=null;form.elements.client.value=selection.client;form.elements.alias.value='';form.elements.icon.value='';try{fill(validateClientDisplayMetadata(e.detail.metadata,selection.client,selection.instance));}catch{status.textContent='Reload labels before editing this address.';controls();}});
+ document.addEventListener('atlas-client-selection-changed',()=>{cancel();selection=null;revision=null;form.elements.client.value='';status.textContent='Select an observed address or read its profile before editing.';controls();});
+ function snapshot(s){if(!s||s.instance!==selection.instance||!count(s.revision)||!Array.isArray(s.entries)||s.entries.length>256)throw Error();const entry=s.entries.find(e=>e.client===selection.client);if(entry&&(entry.instance!==selection.instance||entry.alias!==null&&!text(entry.alias)||entry.icon!==null&&!Object.hasOwn(CLIENT_ICON_LABELS,entry.icon)))throw Error();revision=s.revision;form.elements.alias.value=entry?.alias??'';form.elements.icon.value=entry?.icon??'';}
+ async function run(method,body){if(!enabled||!selection||pending)return;cancel();const id=serial,selected={...selection},abort=new AbortController();controller=abort;pending=true;controls();status.textContent=method==='GET'?'Reloading client labels…':'Saving client labels…';
+  try{const response=await fetch('/api/v1/network/client-metadata',{method,credentials:'same-origin',cache:'no-store',signal:abort.signal,headers:{Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),data=await response.json();if(!enabled||id!==serial)return;
+   if(!response.ok){revision=null;status.textContent=response.status===409?'Labels changed elsewhere. Reload to discard edits and review the current revision.':method==='PUT'?'Save outcome is uncertain. Reload to check the stored label before retrying.':'Labels unavailable. History is still available.';return;}
+   if(method==='GET'){snapshot(data);status.textContent='Current labels loaded. Editing affects this observed address only.';}
+   else{snapshot(data.snapshot);const m=validateClientDisplayMetadata(data.metadata,selected.client,selected.instance);fill(m);document.dispatchEvent(new CustomEvent('atlas-client-label-saved',{detail:m}));status.textContent='Label and icon saved. Query history is unchanged.';}
+  }catch{if(enabled&&id===serial){revision=null;status.textContent=method==='PUT'?'Save outcome is unknown. Reload before retrying.':'Could not reload labels.';}}
+  finally{if(id===serial){pending=false;controller=null;controls();}}
+ }
+ reload.addEventListener('click',()=>run('GET'));
+ form.addEventListener('submit',e=>{e.preventDefault();if(revision===null||!selection)return;run('PUT',{revision,client:selection.client,alias:form.elements.alias.value.trim()||null,icon:form.elements.icon.value||null});});
+ clear.addEventListener('click',()=>{if(revision!==null&&selection)run('PUT',{revision,client:selection.client,alias:null,icon:null});});
+ panel.addEventListener('toggle',()=>{if(!panel.open&&pending){cancel();revision=null;status.textContent='Request interrupted. Reload before retrying.';controls();}});
+ return on=>{enabled=on===true;panel.hidden=!enabled;if(!enabled){cancel();selection=null;revision=null;panel.open=false;form.reset();status.textContent='';}controls();};
+}

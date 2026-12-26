@@ -9,7 +9,14 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div id="map"></div>
+  <div id="historical-map-banner" hidden><span id="historical-map-label"></span> <button id="historical-map-clear" type="button" class="link">Return to live map</button></div>
+<div id="map"></div>
+
+  <div id="globe-active-controls" class="glass globe-active-controls" role="group" aria-label="Globe view" hidden>
+    <button type="button" id="globe-stop-rotation" class="icon-btn" hidden>Pause rotation</button>
+    <button type="button" id="globe-restore-basemap" class="icon-btn" hidden>Restore selected basemap</button>
+    <button type="button" id="globe-exit-cinematic" class="icon-btn" hidden>Exit cinematic view</button>
+  </div>
 
   <div id="loading" class="loading">
     <div class="spinner" id="spinner"></div>
@@ -27,6 +34,7 @@
         <button id="btn-hide" class="icon-btn" title="Hide panel" aria-label="Hide panel">✕</button>
       </div>
     </header>
+  <div id="map-unavailable-notice" role="status" hidden>Map rendering unavailable. Live data, filters and analytics remain usable. Enable WebGL2 or hardware acceleration to restore the map after reloading.</div>
 
     <section class="stats">
       <div class="card"><b id="s-active">0</b><span>Active arcs</span></div>
@@ -39,8 +47,12 @@
       <div class="seg" id="color-mode" role="group" aria-label="Arc colors">
         <button type="button" data-mode="type">Record type</button>
         <button type="button" data-mode="client">Client</button>
+        <button type="button" id="segment-color-mode" data-mode="segment" hidden>Segment</button>
+        <button type="button" id="outcome-color-mode" data-mode="outcome" hidden>Outcome</button>
       </div>
       <div id="legend"></div>
+      <p id="traffic-visual-status" class="muted" role="status" hidden></p>
+      <p id="outcome-arc-budget" class="muted" title="Counts eligible arc draw attempts omitted, and active arcs removed after lowering the visual limit, in this browser context. These are not DNS query counts or upstream losses." hidden></p>
     </section>
 
     <section>
@@ -51,6 +63,166 @@
       </div>
       <div id="top"></div>
     </section>
+
+<details id="security-alert-center">
+  <summary>Alert Center</summary>
+  <div class="alert-content">
+    <p id="alert-state" class="alert-state" role="status">Not loaded · open to check availability.</p>
+    <button id="alert-check" type="button">Check availability</button>
+    <p id="alert-message" class="muted" role="status" aria-live="polite"></p>
+    <div id="alert-controls" hidden>
+        <section id="alert-recovery" class="alert-recovery">
+          <h3>Incomplete collection windows</h3>
+          <p class="muted">Read retained windows before acting. Marking a missing window as a gap lets detection continue; missing traffic stays unknown and is not trained as zero. No DNS settings change.</p>
+          <button id="alert-recovery-read" type="button">Read recovery windows</button>
+          <div id="alert-recovery-rows"></div>
+          <p id="alert-recovery-message" class="muted" role="status" aria-live="polite"></p>
+        </section>
+      <form id="alert-filter-form">
+        <label>Status<select name="status"><option value="all">All retained</option><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option></select></label>
+        <label>Severity<select name="severity"><option value="all">All severities</option><option value="info">Info</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+        <label>Indicator<select name="indicator"><option value="all">All available</option><option value="volume-increase">Volume increase</option><option value="first-seen">First Seen</option></select></label>
+        <label>Scope<select name="scopeKind"><option value="all">All scopes</option><option value="client">Observed client IP</option><option value="segment">Prepared segment</option><option value="instance">Instance</option></select></label>
+        <label>Exact scope ID<input name="scopeId" maxlength="128" autocomplete="off" placeholder="Required for a selected scope"></label>
+        <label>Segment revision<input name="revision" type="number" min="0" step="1" placeholder="Required for a segment"></label>
+        <label>Registration from (UTC)<input name="fromUtc" type="datetime-local" step="1"></label>
+        <label>Registration until (UTC, exclusive)<input name="toUtc" type="datetime-local" step="1"></label>
+        <button type="submit">Read alerts</button>
+      </form>
+      <p class="muted">Manual reads of retained incidents. Filtering uses registration time. An empty page does not prove that no anomalies occurred.</p>
+      <ul id="alert-list"></ul>
+      <div class="alert-actions"><button id="alert-next" type="button" disabled>Next alert page</button><button id="alert-reload" type="button" disabled>Read selected alert again</button></div>
+      <section id="alert-detail" aria-label="Incident evidence"></section>
+      <section class="alert-audit-section" aria-label="Global audit">
+        <h3>Global audit</h3>
+        <div class="alert-actions"><button id="alert-audit-read" type="button">Read audit</button><button id="alert-audit-next" type="button" disabled>Next audit page</button></div>
+        <div id="alert-audit"></div>
+      </section>
+    </div>
+  </div>
+</details>
+<details id="scoped-first-seen">
+  <summary>First Seen</summary>
+  <div class="first-seen-content">
+    <p id="scoped-first-seen-state" role="status">Not loaded · open to check availability.</p>
+    <button id="scoped-first-seen-check" type="button">Check availability</button>
+    <p class="muted">Observations of questions, registered domains and countries. First means first in available Atlas history. Coverage is partial.</p>
+    <p id="scoped-first-seen-scope" class="muted"></p>
+    <div id="scoped-first-seen-metrics" class="first-seen-metrics"></div>
+    <p id="scoped-first-seen-contributions" class="muted"></p>
+    <p id="scoped-first-seen-message" class="muted" role="status" aria-live="polite"></p>
+    <div id="scoped-first-seen-controls" hidden>
+      <p class="muted">Copies and windows are counted separately for each tracked kind and scope. They are not query totals. Counters use the configured collection scopes, independently of live map filters. Recovery changes Atlas history only.</p>
+      <div class="first-seen-actions"><button id="scoped-first-seen-audit" type="button">Read recovery audit</button><button id="scoped-first-seen-inspect" type="button" disabled>Inspect recovery state</button></div>
+      <section id="scoped-first-seen-preview" hidden aria-label="Recovery review">
+        <h3>Missing interval · UTC</h3><p id="scoped-first-seen-interval"></p><p id="scoped-first-seen-inspection" class="muted"></p>
+        <label class="first-seen-confirm"><input id="scoped-first-seen-confirm" type="checkbox" disabled><span>I accept that this interval remains unknown and is not trained as zero.</span></label>
+        <button id="scoped-first-seen-recover" type="button" disabled>Mark interval as gap</button>
+      </section>
+      <section aria-label="Recovery audit"><h3>Recovery audit</h3><div id="scoped-first-seen-audit-rows"></div><button id="scoped-first-seen-audit-next" type="button" disabled>Next audit page</button></section>
+    </div>
+  </div>
+</details>
+<details id="behavior-profile" hidden>
+  <summary>DNS behavior</summary>
+  <div class="country-analytics-content first-seen-content">
+    <form id="behavior-form">
+      <label>Learn activity for
+        <select name="kind"><option value="client">Client IP</option><option value="instance">This instance</option><option value="segment">Segment</option></select>
+      </label>
+      <label id="behavior-address">Observed IP<input name="address" maxlength="64" autocomplete="off" required placeholder="IPv4 or IPv6"></label>
+      <label id="behavior-segment" hidden>Segment ID<input name="segment" maxlength="48" autocomplete="off"></label>
+      <label id="behavior-generation" hidden>Segment revision<input name="generation" type="number" min="0" step="1"></label>
+      <button type="submit">Read profile</button>
+    </form>
+    <p id="behavior-status" role="status" aria-live="polite">Select an observed IP in Client Explorer or enter it here. Reading a profile keeps learning off until you enroll.</p>
+    <div id="behavior-summary"></div>
+    <section id="behavior-actions" hidden>
+      <p class="muted" id="behavior-notice"></p>
+      <div class="first-seen-actions">
+        <button id="behavior-enroll" type="button">Start learning</button>
+        <button id="behavior-reset" type="button">Reset learning</button>
+        <button id="behavior-remove" type="button">Remove profile</button>
+      </div>
+      <div id="behavior-preview" hidden>
+        <label class="first-seen-confirm"><input id="behavior-confirm" type="checkbox"><span></span></label>
+        <button id="behavior-apply" type="button" disabled>Confirm</button>
+        <button id="behavior-cancel" type="button">Cancel</button>
+      </div>
+    </section>
+  </div>
+</details>
+<p id="live-view-scope" class="muted" hidden></p>
+<details id="live-filters" hidden><summary>Live view filters</summary><div class="country-analytics-content"><p>Filters apply to retained live queries, map destinations, counters, log and top lists. Country Trends and Continents keep their unfiltered 24h/7d scope. Filter selections are remembered in this browser. Reset clears them. JSON export includes the selected domains and client addresses.</p><label class="row"><span>Map view</span><select id="live-map-view"><option value="arcs">Live arcs</option><option value="heatmap">Geographic heatmap</option></select></label><div id="heatmap-legend" hidden><div class="heatmap-ramp" role="img" aria-label="Relative smoothed density from transparent blue through cyan and yellow to red"></div><div class="heatmap-scale"><span>0</span><span>0.25</span><span>0.5</span><span>0.75</span><span>1</span></div></div><p id="heatmap-status" class="muted" role="status" hidden></p><form id="live-filter-form"><label class="row"><span>Window</span><select name="seconds"><option value="60">Last 60 seconds</option><option value="30">Last 30 seconds</option><option value="10">Last 10 seconds</option></select></label><label class="row"><span>Territory code</span><input name="country" maxlength="128" autocomplete="off"></label><label class="row"><span>Client</span><input name="client" maxlength="128" autocomplete="off"></label><label class="row" id="live-segment-instance-control" hidden><span>Prepared source instance (optional)</span><input name="instance" maxlength="128" autocomplete="off"></label><label class="row" id="live-segment-control" hidden><span>Prepared segment ID (or unassigned)</span><input name="segment" maxlength="48" autocomplete="off"></label><label class="row"><span>Exact domain</span><input name="domain" maxlength="253" autocomplete="off"></label><label class="row"><span>Record type</span><input name="recordType" maxlength="128" autocomplete="off"></label><label class="row"><span>DNS status</span><input name="status" maxlength="128" autocomplete="off"></label><label class="row"><span>ASN</span><input name="asn" maxlength="128" autocomplete="off"></label><label class="row"><span>Organization</span><input name="provider" maxlength="128" autocomplete="off"></label><button type="submit" class="link">Apply live filters</button> <button type="reset" class="link">Reset live filters</button></form><button id="live-export" type="button" class="link">Export displayed JSON</button> <button id="live-inspect" type="button" class="link" hidden>Inspect this interval</button><p id="live-filter-status" role="status" class="muted"></p></div></details>
+
+<details id="country-watchlist" hidden><summary>Country watchlist</summary><div class="country-analytics-content"><p>Watched territories are not classified as dangerous. Counts follow retained live filters. Notices are informational, in this session only, and require newly acquired live data. History, imports and filter changes do not create notices.</p><form id="country-watchlist-form"><label for="watched-countries">Territory codes, separated by commas</label><input id="watched-countries" maxlength="512" autocomplete="off" placeholder="IT, FR, JP"><label class="row"><input id="watchlist-notices-enabled" type="checkbox"><span>Enable in-app notices for new live observations</span></label><button type="submit" class="link">Save watchlist</button> <button type="reset" class="link">Reset watchlist</button></form><p id="watchlist-status" role="status" class="muted"></p><div id="watchlist-results"></div><button id="watchlist-clear-notices" type="button" class="link">Clear notices</button><div id="watchlist-notices" role="log" aria-live="polite"></div></div></details>
+
+<details id="historical-heatmap" hidden><summary>Historical heatmap</summary><div class="country-analytics-content"><p>Current instance, closed UTC hours from optional network summaries. Filters apply to this historical layer; the live log and counters retain their live scope. One hit per query and observed one-degree cell, independently of ASN. GeoIP cells do not identify an authoritative server location. Client/domain/IP/segment filters are unavailable.</p><form id="historical-heatmap-form"><label class="row">Window <select name="window"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select></label><label class="row">Country code <input name="country" maxlength="2" placeholder="FR"></label><label class="row">ASN <input name="asn" type="number" min="1" max="4294967295" step="1" placeholder="64500"></label><label class="row">Observed organization <input name="provider" maxlength="128" placeholder="Exact name"></label><label class="row">DNS status <input name="status" maxlength="20" placeholder="NOERROR"></label><label class="row">Record type <input name="recordType" maxlength="20" placeholder="A"></label><label class="row"><span>Exclude local domains</span><input name="excludeLocal" type="checkbox"></label><button type="submit" class="link">Read historical heatmap</button></form><p id="historical-heatmap-status" role="status" class="muted"></p><div id="historical-heatmap-results"></div><button id="historical-heatmap-show" type="button" class="link" hidden>Show historical cells on map</button> <button id="historical-heatmap-clear" type="button" class="link" hidden>Return to live map</button><div class="heatmap-ramp" role="img" aria-label="Relative smoothed density from transparent blue through cyan and yellow to red"></div><p>Density 0–1, relative to the selected layer. Cell hits can exceed query counts when queries reach multiple cells. Reads share the once-per-minute limit with historical network rankings.</p></div></details>
+<details id="network-history" hidden><summary>Historical ASN and providers</summary><div class="country-analytics-content"><p>Current instance, closed UTC hours only. Uses optional network summaries, independently of the live map filters. No client, domain, IP or segment detail is retained. An observed network is not necessarily the domain owner or application host.</p><form id="network-history-form"><label class="row">Window <select name="window"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select></label><label class="row">Country code <input name="country" maxlength="2" placeholder="FR"></label><label class="row">ASN <input name="asn" type="number" min="1" max="4294967295" step="1" placeholder="64500"></label><label class="row">Observed organization <input name="provider" maxlength="128" placeholder="Exact name"></label><label class="row">DNS status <input name="status" maxlength="20" placeholder="NOERROR"></label><label class="row">Record type <input name="recordType" maxlength="20" placeholder="A"></label><label class="row"><span>Exclude local domains</span><input name="excludeLocal" type="checkbox"></label><details><summary>Provider groups for this request</summary><p>Starts from the saved browser configuration. Edits here apply only to this request. Explicit ASN assignments; no inferred ownership.</p><label>Groups JSON <textarea name="groups" maxlength="16384" rows="4" spellcheck="false"></textarea></label></details><button type="submit" class="link">Read network history</button></form><p id="network-history-status" role="status" class="muted"></p><div id="network-history-results"></div></div></details>
+<details id="network-intelligence" hidden><summary>ASN and providers</summary><div class="country-analytics-content"><p>Uses the retained live view and its filters. One hit per query and distinct ASN, organization or configured group. Blocked/inferred observations are excluded. An observed network is not necessarily the domain owner or application host.</p><p id="network-status" role="status" class="muted"></p><div id="network-results"></div><details><summary>Configure provider groups</summary><p>Explicit ASN assignments only. Saved in this browser. Example: [{&quot;id&quot;:&quot;example&quot;,&quot;name&quot;:&quot;Example provider&quot;,&quot;asns&quot;:[64500]}]</p><form id="provider-group-form"><label for="provider-groups">Provider groups JSON</label><textarea id="provider-groups" maxlength="16384" rows="5" spellcheck="false"></textarea><button type="submit" class="link">Save provider groups</button> <button type="reset" class="link">Clear provider groups</button></form><p id="provider-config-status" role="status" class="muted"></p></details></div></details>
+
+<details id="country-first-seen" hidden><summary>First observed countries</summary><div class="country-analytics-content"><p>Current instance, all retained registry observations. First means first in available Atlas history. Coverage is partial. Live and historical observations may have gaps. These rows do not follow the live view filters.</p><p id="first-seen-status" role="status" class="muted"></p><div id="first-seen-results"></div><button id="first-seen-refresh" type="button" class="link">Refresh countries</button></div></details>
+
+<details id="history-analytics" hidden><summary>Geographic history</summary><div class="country-analytics-content"><label class="row"><span>Window</span><select id="history-window"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select></label><p id="history-analytics-status" role="status" class="muted"></p><div id="history-analytics-results"></div><button id="history-refresh" type="button" class="link">Refresh history</button></div></details>
+
+    <details id="country-analytics" hidden>
+      <summary>Country trends</summary>
+      <div class="country-analytics-content">
+        <label class="row"><span>Time window</span>
+          <select id="country-window" aria-label="Time window"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select>
+        </label>
+        <label id="country-source-control" class="row" hidden><span>Use observed country codes</span><input id="country-observed-source" type="checkbox"></label><button id="country-observed-read" type="button" class="link" hidden>Read observed countries</button><p id="country-observed-status" role="status" class="muted" hidden></p><div id="country-observed-results" hidden></div><p id="country-analytics-status" class="muted" role="status"></p>
+        <div id="country-analytics-results"></div>
+        <button id="country-refresh" type="button" class="link">Refresh</button>
+      </div>
+    </details>
+
+    <details id="segment-dashboard" hidden><summary>Segment dashboard</summary><div class="country-analytics-content"><p>Prepared observed source segments, split by configuration revision. Uses the same filtered live window as the map. Requested-domain sharing reflects this selection only. Closed-period comparisons and first recorded countries are available separately when segment history is enabled.</p><p id="segment-dashboard-status" class="muted" role="status"></p><div id="segment-dashboard-results"></div></div></details>
+    <details id="segment-history" hidden><summary>Segment history</summary><div class="country-analytics-content"><p>Closed UTC periods from optional live capture. No backfill or current CIDR reclassification. This view does not change the live map or log. Reads run only on request, at most once per minute.</p><form id="segment-history-form" class="country-filter-grid">
+      <label>Period<select name="window"><option value="24h">Last 24 closed hours</option><option value="7d">Last 7 closed days</option></select></label>
+      <label>Prepared segment ID<input name="segment" maxlength="48" placeholder="All; unassigned for unmatched sources"></label><label>Exact requested domain<input name="domain" maxlength="253"></label><label>Country code<input name="country" maxlength="2"></label><label>ASN<input name="asn" inputmode="numeric"></label><label>Observed provider<input name="provider" maxlength="128"></label><label>DNS status<input name="status" maxlength="20"></label><label>Record type<input name="recordType" maxlength="20"></label><label class="check"><input type="checkbox" name="excludeLocal"> Exclude local names</label><label>ASN provider groups (JSON)<textarea name="groups" rows="3" maxlength="16384"></textarea></label><button type="submit">Read segment history</button>
+    </form><p id="segment-history-status" class="muted" role="status"></p><div id="segment-history-results"></div></div></details>
+    <details id="client-history" hidden><summary>Client Explorer</summary><div class="country-analytics-content">
+      <p>Observed IPs per instance, not permanent devices. Shared source / unknown: Atlas cannot infer hidden devices, VLANs or MACs. Optional capture keeps questions/events for 48h plus the current UTC hour; registry entries expire after 30 days of inactivity, while active first dates may be older. Reads run only on request.</p>
+      <div class="client-history-actions"><button id="client-history-load" type="button">Read observed clients</button><button id="client-history-next" type="button" disabled>Next page</button></div><ul id="client-history-directory"></ul>
+      <form id="client-history-form"><label>Observed client IP<input name="client" maxlength="64" required autocomplete="off" placeholder="IPv4 or IPv6"></label><label class="check"><input type="checkbox" name="includeOpen" checked> Include a separate open-hour snapshot</label>
+        <details><summary>Profile filters</summary><div class="country-filter-grid"><label>Exact requested domain<input name="domain" maxlength="253"></label><label>Country code<input name="country" maxlength="2"></label><label>ASN<input name="asn" inputmode="numeric"></label><label>Observed provider<input name="provider" maxlength="128"></label><label>Prepared segment ID<input name="segment" maxlength="48"></label><label>DNS status<input name="status" maxlength="20"></label><label>Record type<input name="recordType" maxlength="20"></label></div><p class="muted">Provider groups follow Network Intelligence settings.</p></details><button type="submit">Read client profile</button>
+      </form><details id="client-metadata-editor" hidden><summary>Client label and icon</summary><p>Manual labels apply to this IP and instance. They do not identify a permanent device or change query history. Reload discards unsaved edits.</p><button id="client-metadata-reload" type="button">Reload labels (discard edits)</button><form id="client-metadata-form"><label>Selected IP<input name="client" readonly></label><label>Manual alias<input name="alias" maxlength="64" autocomplete="off"></label><label>Configured icon<select name="icon"><option value="">Unspecified</option><option value="computer">Computer</option><option value="phone">Phone</option><option value="tablet">Tablet</option><option value="console">Console</option><option value="iot">IoT</option><option value="server">Server</option><option value="router">Router</option><option value="other">Other</option></select></label><button type="submit">Save label and icon</button></form><button id="client-metadata-clear" type="button">Clear alias and icon</button><p id="client-metadata-status" class="muted" role="status"></p></details><details id="client-source-editor" hidden><summary>Shared source declaration</summary><p>Declare a firewall or aggregator only when you know this observed IP represents one. This current manual setting does not identify hidden devices, VLANs or MAC addresses, and does not change historical attribution. Unknown is the default. Reload discards unsaved edits.</p><button id="client-source-reload" type="button">Reload source (discard edits)</button><form id="client-source-form"><label>Selected IP<input name="client" readonly></label><label>Current manual declaration<select name="kind"><option value="">Unknown / no declaration</option><option value="firewall">Shared firewall</option><option value="aggregator">Shared aggregator</option><option value="shared">Other shared source</option></select></label><button type="submit">Save source declaration</button></form><button id="client-source-clear" type="button">Clear declaration to unknown</button><p id="client-source-status" class="muted" role="status"></p></details><p id="client-history-status" class="muted" role="status" aria-live="polite"></p><div id="client-history-results"></div>
+    </div></details>
+<details id="network-segments" hidden><summary>Network segments</summary><div class="country-analytics-content">
+<p>Configuration preview. Longest CIDR prefix wins; higher priority resolves identical prefixes. Unmatched sources are Unassigned. VLAN is configured metadata; an observed IP is not a permanent device identity. Live source classification requires continuous collection, geography and Live view filters. Each query keeps its prepared configuration revision; historical segment scope is not stored.</p>
+<button id="network-segment-reload" type="button">Reload (discard edits)</button> <button id="network-segment-new" type="button">New segment</button>
+<p id="network-segment-status" class="muted" role="status">Open to load configuration.</p><ul id="network-segment-list"></ul>
+<form id="network-segment-form"><label class="row"><span>Stable ID</span><input name="id" required maxlength="48" pattern="[a-zA-Z0-9]([a-zA-Z0-9_]|-)*" autocomplete="off"></label>
+<label class="row"><span>Name</span><input name="name" required maxlength="64" autocomplete="off"></label>
+<label class="row"><span>CIDRs (one per line)</span><textarea name="cidrs" required maxlength="1024" rows="3" spellcheck="false"></textarea></label>
+<label class="row"><span>VLAN ID (optional)</span><input name="vlanId" type="number" min="1" max="4094" step="1"></label>
+<label class="row"><span>Color</span><input name="color" type="color" value="#64748b"></label>
+<label class="row"><span>Icon</span><select name="icon"><option>network</option><option>server</option><option>computer</option><option>console</option><option>iot</option><option>guest</option><option>shield</option></select></label>
+<label class="row"><span>Priority</span><input name="priority" type="number" min="-1000" max="1000" step="1" value="0" required></label>
+<button type="submit">Save segment</button></form>
+<label class="row"><span>Confirm deletion of selected segment</span><input id="network-segment-confirm" type="checkbox"></label><button id="network-segment-delete" type="button" disabled>Delete selected segment</button>
+</div></details>
+
+<details id="continent-analytics" hidden>
+      <summary>Continents</summary>
+      <div class="country-analytics-content">
+        <label class="row"><span>Time window</span>
+          <select id="continent-window" aria-label="Continent time window"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select>
+        </label>
+        <p id="continent-analytics-status" class="muted" role="status"></p>
+        <div id="continent-analytics-results"></div>
+        <button id="continent-refresh" type="button" class="link">Refresh</button>
+      </div>
+    </details>
+
+<details id="country-inspector" hidden><summary>Country inspector</summary><div class="country-analytics-content"><p>Short detail interval. These filters apply to this panel. Country trends and the live map keep their own scope.</p><form id="inspector-form"><label class="row"><span>Time window</span><select name="seconds"><option value="30">Last 30 seconds</option><option value="10">Last 10 seconds</option></select></label><label class="row"><span>Territory code</span><input name="country" type="text" maxlength="128" autocomplete="off"></label>
+<label class="row"><span>Client IP</span><input name="client" type="text" maxlength="128" autocomplete="off"></label>
+<label class="row"><span>Exact domain</span><input name="domain" type="text" maxlength="253" autocomplete="off"></label>
+<label class="row"><span>Record type</span><input name="recordType" type="text" maxlength="128" autocomplete="off"></label>
+<label class="row"><span>DNS status</span><input name="status" type="text" maxlength="128" autocomplete="off"></label>
+<label class="row"><span>ASN</span><input name="asn" type="number" maxlength="128" autocomplete="off"></label>
+<label class="row"><span>Exact organization</span><input name="provider" type="text" maxlength="128" autocomplete="off"></label><button type="submit" class="link">Apply filters</button> <button type="reset" class="link">Reset</button></form><p id="inspector-status" class="muted" role="status"></p><div id="inspector-results"></div></div></details>
 
     <section class="grow">
       <h2>Live queries</h2>
@@ -86,6 +258,13 @@
             <option value="voyager">Voyager</option><option value="demo">Demo tiles (low detail)</option>
           </select></label>
         <label class="row"><span>Globe projection</span><input type="checkbox" data-setting="globe"></label>
+        <div id="globe-view-actions" class="globe-view-actions" hidden>
+          <div class="resource-actions">
+            <button type="button" id="globe-start-rotation">Rotate globe (local map)</button>
+            <button type="button" id="globe-enter-cinematic">Cinematic view</button>
+          </div>
+          <p id="globe-view-help" class="muted"></p>
+        </div>
         <label class="row"><span>Hide .local / .lan / .arpa</span><input type="checkbox" data-setting="hideLocal"></label>
         <div class="row"><span>My location (override)</span>
           <span class="inline"><input type="text" inputmode="decimal" class="narrow" data-setting="srcLat" placeholder="lat"><input type="text" inputmode="decimal" class="narrow" data-setting="srcLng" placeholder="lng"><button type="button" id="reset-source" class="link">server</button></span></div>
@@ -94,16 +273,54 @@
       <section>
         <h3>Arcs</h3>
         <label class="row"><span>Arc colors</span>
-          <select data-setting="colorMode"><option value="type">By DNS record type</option><option value="client">By client (source IP)</option></select></label>
+          <select data-setting="colorMode"><option value="type">By DNS record type</option><option value="client">By client (source IP)</option><option id="segment-color-option" value="segment" hidden disabled>By prepared source segment</option><option id="outcome-color-option" value="outcome" hidden disabled>By DNS outcome</option></select></label>
         <label class="row"><span>Animation</span>
           <select data-setting="anim"><option value="comet">Comet (draw then erase)</option><option value="fade">Fade</option></select></label>
         <label class="row"><span>Width <em data-out="arcWidth"></em></span><input type="range" min="1" max="6" step="0.5" data-setting="arcWidth"></label>
         <label class="row"><span>Glow <em data-out="glow"></em></span><input type="range" min="0" max="12" step="1" data-setting="glow"></label>
         <label class="row"><span>Lifetime (s) <em data-out="lifetime"></em></span><input type="range" min="2" max="14" step="1" data-setting="lifetime"></label>
         <label class="row"><span>Curvature <em data-out="curve"></em></span><input type="range" min="0" max="0.6" step="0.05" data-setting="curve"></label>
-        <label class="row"><span>Max simultaneous arcs <em data-out="maxArcs"></em></span><input type="range" min="10" max="300" step="10" data-setting="maxArcs"></label>
+        <label class="row"><span>Max simultaneous arcs <em data-out="maxArcs"></em></span><input type="range" min="10" max="1000" step="10" data-setting="maxArcs"></label>
         <label class="row"><span>Destination labels</span><input type="checkbox" data-setting="labels"></label>
         <label class="row"><span>Arrival pulse</span><input type="checkbox" data-setting="pulse"></label>
+        <label class="row"><span>Volume width (requires Live view filters)</span><input type="checkbox" data-setting="volumeArcs"></label>
+        <label class="row"><span>Adaptive visual detail</span><input type="checkbox" data-setting="adaptiveArcs"></label>
+        <p class="muted">Optional visual effects, off by default. Volume uses observed query-location cells from the selected retained live window. Adaptive detail reduces effects at high arc occupancy and respects reduced motion. Query counts and saved preferences are unchanged.</p>
+      </section>
+
+      <section id="resource-settings">
+        <h3>Resources</h3>
+        <p id="resource-usage" class="muted"></p>
+        <p id="resource-storage-detail" class="muted"></p>
+        <p id="resource-geo-status" class="muted"></p>
+        <label class="row"><span>Profile</span><select id="resource-profile">
+          <option value="eco">Eco</option><option value="balanced">Balanced</option><option value="performance">Performance</option>
+        </select></label>
+        <label class="row"><span>Collection</span><select id="resource-mode">
+          <option value="live-only">Live-only</option><option value="continuous">Continuous history</option>
+        </select></label>
+        <label class="row"><span>Automatic retention</span><input id="resource-pruning" type="checkbox"></label>
+        <details>
+          <summary>Custom limits</summary>
+          <button id="resource-reset" type="button" class="link">Use profile defaults</button>
+          <label class="row"><span>Raw history · days</span><input type="number" min="1" max="365" step="1" required data-resource="rawDays" data-label="Raw history · days"></label>
+          <label class="row"><span>Rollup history · days</span><input type="number" min="1" max="730" step="1" required data-resource="rollupDays" data-label="Rollup history · days"></label>
+          <label class="row"><span>Polling · ms</span><input type="number" min="1000" max="60000" step="1" required data-resource="pollMs" data-label="Polling · ms"></label>
+          <label class="row"><span>Batch flush · ms</span><input type="number" min="100" max="5000" step="1" required data-resource="flushMs" data-label="Batch flush · ms"></label>
+          <label class="row"><span>Pending events</span><input type="number" min="100" max="50000" step="1" required data-resource="maxPending" data-label="Pending events"></label>
+          <label class="row"><span>Cached IPs</span><input type="number" min="100" max="200000" step="1" required data-resource="cacheEntries" data-label="Cached IPs"></label>
+          <label class="row"><span>Concurrent GeoIP lookups</span><input type="number" min="1" max="4" step="1" required data-resource="geoConcurrency" data-label="Concurrent GeoIP lookups"></label>
+          <label class="row"><span>Maximum arcs</span><input type="number" min="10" max="1000" step="1" required data-resource="maxArcs" data-label="Maximum arcs"></label>
+          <label class="row"><span>Database budget · GiB</span><input type="number" min="0.25" max="100" step="0.25" required data-resource="databaseBytes" data-label="Database budget · GiB" data-scale="1073741824"></label>
+          <label class="row"><span>Minimum disk free · MiB</span><input type="number" min="16" max="10240" step="1" required data-resource="minFreeBytes" data-label="Minimum disk free · MiB" data-scale="1048576"></label>
+        </details>
+        <ul id="resource-diff"></ul>
+        <label id="resource-confirm-row" class="row" hidden>
+          <input id="resource-confirm" type="checkbox">
+          <span>I approve this retention change and removal of expired history when automatic retention is enabled.</span>
+        </label>
+        <div class="resource-actions"><button id="resource-preview" type="button">Preview changes</button><button id="resource-apply" type="button" hidden>Save settings</button></div>
+        <p id="resource-message" class="muted" role="status"></p>
       </section>
 
       <section id="sec-2fa">

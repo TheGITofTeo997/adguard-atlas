@@ -1,6 +1,6 @@
 {
   "name": "adguard-atlas",
-  "version": "1.0.0",
+  "version": "1.1.0-m0.8",
   "description": "AdGuard Atlas: real-time AdGuard Home DNS query visualizer on a world map",
   "main": "server/index.js",
   "type": "module",
@@ -11,7 +11,10 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:core": "node --test scripts/check-batching.mjs scripts/check-collector.mjs scripts/check-resources.mjs scripts/check-normalization.mjs scripts/check-storage.mjs scripts/check-upstream.mjs scripts/check-upstream-health.mjs",
+    "test:e2e": "node scripts/e2e.mjs",
+    "bench:pipeline": "node scripts/bench-pipeline.mjs"
   },
   "keywords": [
     "dns",
@@ -26,10 +29,12 @@
     "express-rate-limit": "^8.0.0",
     "helmet": "^8.1.0",
     "maplibre-gl": "^6.4.1",
+    "maxmind": "5.1.0",
     "qrcode": "^1.5.4",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "playwright": "1.65.1",
     "vitest": "^4.1.1"
   }
 }

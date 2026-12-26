@@ -110,6 +110,41 @@ describe('AdGuardClient.parseAnswer', () => {
 });
 
 describe('AdGuardClient.parseQueryLogs', () => {
+  it.each([
+    ['NotFilteredWhiteList', false, 'allowlisted'],
+    ['Rewrite', false, 'rewritten'], ['RewriteEtcHosts', false, 'rewritten'],
+    ['RewriteRule', false, 'rewritten'], ['NotFilteredNotFound', false, 'allowed'],
+    ['NotFilteredError', false, 'filtering-error'],
+    ['FilteredBlackList', true, 'blocked'], ['FilteredSafeBrowsing', true, 'blocked'],
+    ['FilteredParental', true, 'blocked'], ['FilteredInvalid', true, 'blocked'],
+    ['FilteredSafeSearch', true, 'blocked'], ['FilteredBlockedService', true, 'blocked']
+  ])('classifies %s from its reason even with matching rules', (reason, filtered, category) => {
+    const [entry] = client.parseQueryLogs([{ reason, rules: [{ text: 'fixture' }], time: new Date().toISOString() }]);
+    expect(entry.filtered).toBe(filtered);
+    expect(entry.filteringCategory).toBe(category);
+    expect(entry.filteringKnown).toBe(true);
+    expect(entry.identityFiltered).toBe(true);
+  });
+
+  it.each([undefined, 'FutureReason', 17])('keeps unknown filtering reason %s explicitly unknown', reason => {
+    const [entry] = client.parseQueryLogs([{ reason, rule: 'fixture', time: new Date().toISOString() }]);
+    expect(entry.filtered).toBe(false);
+    expect(entry.filteringKnown).toBe(false);
+    expect(entry.filteringCategory).toBe('unknown');
+    expect(entry.identityFiltered).toBe(true);
+  });
+
+  it.each([
+    [{ elapsedMs: '10', upstream: 'fixture' }, 8.5, 'estimated', 'legacy-ratio-0.85'],
+    [{ elapsedMs: '10' }, 5, 'estimated', 'legacy-ratio-0.5'],
+    [{ elapsedMs: '10', cached: true }, 0, 'derived', 'cache-no-upstream'],
+    [{ elapsedMs: '0' }, null, 'unavailable', null]
+  ])('labels timing provenance for %j', (input, expected, source, method) => {
+    const [entry] = client.parseQueryLogs([{ ...input, time: new Date().toISOString() }]);
+    expect(entry.upstreamElapsed).toBe(expected);
+    expect(entry.upstreamTiming).toEqual({ source, method });
+  });
+
   it('returns empty array for non-array input', () => {
     expect(client.parseQueryLogs(null)).toEqual([]);
     expect(client.parseQueryLogs('string')).toEqual([]);

@@ -1,0 +1,5 @@
+import fs from 'node:fs';import {workerData} from 'node:worker_threads';import {SecurityFirstSeenStore} from '../server/security-first-seen-store.js';
+const mode=fs.readFileSync(workerData.file+'.fault','utf8');
+if(mode==='psl-unavailable'){const read=fs.readFileSync.bind(fs);fs.readFileSync=(file,...args)=>{if(String(file).endsWith('public-suffix-list.dat'))throw Object.assign(Error('Synthetic PSL unavailable'),{code:'ENOENT'});return read(file,...args);};}
+if(['before-commit','after-commit'].includes(mode)){const original=SecurityFirstSeenStore.prototype.observeBatch;SecurityFirstSeenStore.prototype.observeBatch=function(...args){if(mode==='before-commit'){const exec=this.db.exec.bind(this.db);this.db.exec=sql=>{if(sql==='COMMIT'){fs.writeFileSync(workerData.file+'.entered',mode);Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000);}return exec(sql);};return original.apply(this,args);}const result=original.apply(this,args);fs.writeFileSync(workerData.file+'.entered',mode);Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000);return result;};}
+await import('../server/security-first-seen-worker.js');

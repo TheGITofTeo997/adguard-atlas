@@ -1,0 +1,7 @@
+import fs from 'node:fs';import {parentPort,workerData} from 'node:worker_threads';
+import {SegmentHistoryStore} from '../server/segment-history-store.js';import {decodeNetworkPacket} from '../server/network-history-protocol.js';
+const mode=fs.readFileSync(workerData.file+'.fixture-mode','utf8');
+if(mode==='rank-stall'){const read=SegmentHistoryStore.prototype.readHours;let entered=false;SegmentHistoryStore.prototype.readHours=function(...args){if(!entered){entered=true;fs.writeFileSync(workerData.file+'.rank','entered');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000);}return read.apply(this,args);};}
+if(mode==='pending-stall'){const begin=SegmentHistoryStore.prototype.beginHour;SegmentHistoryStore.prototype.beginHour=function(...args){const result=begin.apply(this,args);fs.writeFileSync(workerData.file+'.pending','ready');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000);return result;};}
+if(['lost-tick-ack','lost-ingest-ack','lost-reserve-ack'].includes(mode)){const post=parentPort.postMessage.bind(parentPort);parentPort.postMessage=(message,transfer)=>{if(message.payload){const value=decodeNetworkPacket(message.payload);if(mode==='lost-tick-ack'&&value.result?.flushed>0||mode==='lost-ingest-ack'&&value.result?.accepted>0||mode==='lost-reserve-ack'&&value.result?.first>0)return;}post(message,transfer);};}
+await import('../server/segment-history-worker.js');

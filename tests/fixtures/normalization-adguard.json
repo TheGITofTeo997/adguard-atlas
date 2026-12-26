@@ -1,0 +1,222 @@
+[
+  {
+    "time": "2026-11-27T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "notfilteredwhitelist.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "NotFilteredWhiteList",
+    "rules": [
+      {
+        "text": "fixture rule"
+      }
+    ],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-27T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "notfilteredwhitelist.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "NotFilteredWhiteList",
+    "rules": [
+      {
+        "text": "fixture rule"
+      }
+    ],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-27T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "rewrite.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "Rewrite",
+    "rules": [
+      {
+        "text": "fixture rule"
+      }
+    ],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-27T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "filteredblacklist.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "FilteredBlackList",
+    "rules": [
+      {
+        "text": "fixture rule"
+      }
+    ],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-27T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "notfilterednotfound.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "NotFilteredNotFound",
+    "rules": [],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-27T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "rewriterule.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "RewriteRule",
+    "rules": [
+      {
+        "text": "fixture rule"
+      }
+    ],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-27T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "futurereason.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "FutureReason",
+    "rules": [
+      {
+        "text": "fixture rule"
+      }
+    ],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-20T12:00:00.123456789Z",
+    "client": "192.168.1.2",
+    "question": {
+      "name": "rewriteetchosts.example",
+      "type": "A"
+    },
+    "status": "NOERROR",
+    "elapsedMs": "10",
+    "upstream": "https://fixture.invalid/dns-query",
+    "cached": false,
+    "reason": "RewriteEtcHosts",
+    "rules": [
+      {
+        "text": "fixture rule"
+      }
+    ],
+    "answer": [
+      {
+        "type": "A",
+        "value": "1.1.1.1"
+      },
+      {
+        "type": "A",
+        "value": "8.8.8.8"
+      }
+    ]
+  }
+]

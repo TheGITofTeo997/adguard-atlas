@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "source": "https://publicsuffix.org/list/public_suffix_list.dat",
+  "format": "https://github.com/publicsuffix/list/wiki/Format",
+  "version": "2026-12-17_07-21-38_UTC",
+  "commit": "d55ac0cfb7319178f9a0fa26a12a5d259a553226",
+  "sha256": "8381fcca6b8704cb38e6c226af39684fd2e0b44ed6ffc82d59de4713c08b2b58",
+  "bytes": 352975,
+  "license": "MPL-2.0",
+  "licenseSource": "https://raw.githubusercontent.com/publicsuffix/list/master/LICENSE",
+  "licenseSha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172",
+  "modified": false,
+  "refresh": "manual-reviewed-source-update-only",
+  "runtimeNetwork": false
+}

@@ -72,7 +72,7 @@ describe('DNSPoller — duplicate deduplication', () => {
     poller.addConnection(ws);
 
     const entry = {
-      timestamp: new Date(Date.now() - 500),
+      timestamp: new Date(),
       domain: 'example.com',
       client: '192.168.1.1',
       type: 'A',
@@ -96,11 +96,36 @@ describe('DNSPoller — duplicate deduplication', () => {
   });
 });
 
+it('skips historical queries and sends new queries only to viewers already connected', async () => {
+  const adguard = makeAdGuardMock();
+  const geo = makeGeoMock();
+  const poller = new DNSPoller(adguard, geo, testConfig);
+  const first = { readyState: 1, send: vi.fn() };
+  const second = { readyState: 1, send: vi.fn() };
+  poller.addConnection(first);
+  poller.addConnection(second);
+  const now = Date.now();
+  poller.activeConnections.set(first, now - 1000);
+  poller.activeConnections.set(second, now);
+  const entry = { domain: 'example.com', type: 'A', answer: ['8.8.8.8'] };
+  adguard.getQueryLog.mockResolvedValue([
+    { ...entry, timestamp: new Date(now - 1500) },
+    { ...entry, timestamp: new Date(now - 500) }
+  ]);
+
+  await poller.pollDNSLogs();
+
+  expect(geo.lookup).toHaveBeenCalledTimes(1);
+  expect(first.send).toHaveBeenCalledTimes(1);
+  expect(second.send).not.toHaveBeenCalled();
+});
+
 describe('DNSPoller — processDNSEntry', () => {
   it('does not mutate the original entry', async () => {
     const adguard = makeAdGuardMock();
     adguard.resolveCNAME.mockResolvedValue(['1.2.3.4']);
     const poller = new DNSPoller(adguard, makeGeoMock(), testConfig);
+    poller.config = { ...testConfig, inferDnsAnswers: true };
     poller.addConnection({ readyState: 1, send: vi.fn() });
 
     const original = {

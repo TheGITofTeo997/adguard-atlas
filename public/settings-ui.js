@@ -1,3 +1,5 @@
+import { initResourceSettingsUI } from './resource-settings-ui.js';
+
 const $ = (id) => document.getElementById(id);
 
 async function api(path, body) {
@@ -10,8 +12,10 @@ async function api(path, body) {
   return data;
 }
 
-export function initSettingsUI({ settings, defaults, presets, onChange, getServerSource }) {
+export function initSettingsUI({ settings, defaults, presets, onChange, getServerSource,
+  getColorMode = () => settings.colorMode, getVisualAvailability=()=>({volume:true,adaptive:true}) }) {
   const dlg = $('settings');
+  const loadResources = initResourceSettingsUI();
   const controls = [...dlg.querySelectorAll('[data-setting]')];
   const box = $('presets');
 
@@ -32,7 +36,10 @@ export function initSettingsUI({ settings, defaults, presets, onChange, getServe
   function refresh() {
     for (const el of controls) {
       const k = el.dataset.setting;
-      const v = k === 'accent' ? (settings.accent || presets[settings.preset].accent) : settings[k];
+      const v = k === 'accent' ? (settings.accent || presets[settings.preset].accent)
+        : k === 'colorMode' ? getColorMode() : settings[k];
+      if(k==='volumeArcs')el.disabled=!getVisualAvailability().volume;
+      if(k==='adaptiveArcs')el.disabled=!getVisualAvailability().adaptive;
       if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
     }
     for (const b of box.children) b.classList.toggle('on', b.dataset.preset === settings.preset);
@@ -121,7 +128,7 @@ export function initSettingsUI({ settings, defaults, presets, onChange, getServe
 
   return {
     refresh,
-    open() { refresh(); if ($('twofa-codes').hidden) loadSecurity(); dlg.showModal(); }
+    open() { refresh(); loadResources(); if ($('twofa-codes').hidden) loadSecurity(); dlg.showModal(); }
   };
 }
 

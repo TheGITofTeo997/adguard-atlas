@@ -33,3 +33,13 @@ README.md
 Dockerfile
 .dockerignore
 docker-compose.yml
+
+
+# Local verification and analytics state
+tests/
+scripts/
+docs/
+work-*/
+outputs/
+data/
+
